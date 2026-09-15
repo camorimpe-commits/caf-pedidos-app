@@ -274,7 +274,7 @@ def extrair_dados_pdf(file_pdf):
                     dados_processados.append({
                         "codigo_produto": codigo,
                         "produto_pdf": nome_produto,
-                        "programa_saude_pdf": txt_prog,
+                        "PROGRAMA DE SAÚDE": txt_prog,
                         "qtd_solicitada_pdf": qtd_requisicao
                     })
 
@@ -966,17 +966,28 @@ if st.button(
                     )
 
                     if df_base_cat is not None:
-                        # Cruza com a quantidade solicitada do PDF se existente
+                        # Cruza com a quantidade solicitada e programa de saúde do PDF se existente
                         if not df_pdf.empty and "codigo_produto" in df_base_cat.columns:
                             df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].astype(str).str.strip()
                             df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].astype(str).str.strip()
 
+                            cols_para_merge = ["codigo_limpo", "qtd_solicitada_pdf"]
+                            if "PROGRAMA DE SAÚDE" in df_pdf.columns:
+                                cols_para_merge.append("PROGRAMA DE SAÚDE")
+
                             df_base_cat = df_base_cat.merge(
-                                df_pdf[["codigo_limpo", "qtd_solicitada_pdf"]],
+                                df_pdf[cols_para_merge],
                                 on="codigo_limpo",
-                                how="left"
+                                how="left",
+                                suffixes=("", "_pdf")
                             )
+
                             df_base_cat["qtd_solicitada_pdf"] = df_base_cat["qtd_solicitada_pdf"].fillna(0).astype(int)
+
+                            if "PROGRAMA DE SAÚDE_pdf" in df_base_cat.columns:
+                                df_base_cat["PROGRAMA DE SAÚDE"] = df_base_cat["PROGRAMA DE SAÚDE_pdf"].combine_first(df_base_cat["PROGRAMA DE SAÚDE"])
+                                df_base_cat.drop(columns=["PROGRAMA DE SAÚDE_pdf"], inplace=True)
+
                             df_base_cat.drop(columns=["codigo_limpo"], inplace=True)
 
                         resultados_categorias[categoria] = df_base_cat
@@ -994,7 +1005,19 @@ if st.button(
                 else pd.DataFrame()
             )
 
+            # Cálculo de Tempo e Métricas de Eficiência da Imagem
             tempo_execucao = time.time() - tempo_inicio
+            if tempo_execucao <= 0:
+                tempo_execucao = 0.1
+
+            total_itens_processados = sum(len(df) for df in resultados_categorias.values())
+            
+            # Cálculo do tempo estimado manual (considerando ~12 segundos por item no processo manual)
+            tempo_manual_segundos = total_itens_processados * 12
+            tempo_manual_horas = tempo_manual_segundos / 3600
+
+            ganho_eficiencia = ((tempo_manual_segundos - tempo_execucao) / tempo_manual_segundos * 100) if tempo_manual_segundos > 0 else 100.0
+            vezes_mais_rapido = (tempo_manual_segundos / tempo_execucao) if tempo_execucao > 0 else 0
 
             if not resultados_categorias:
                 st.error(
@@ -1003,7 +1026,37 @@ if st.button(
                 )
 
             else:
-                st.success(f"✅ Processamento concluído com sucesso em {tempo_execucao:.2f} segundos!")
+                st.success("✅ Processamento concluído com sucesso!")
+
+                # ============================================================
+                # CARDS DE IMPACTO E GANHO DE EFICIÊNCIA (CONFORME A IMAGEM)
+                # ============================================================
+                st.markdown("### ⚡ Impacto e Ganho de Eficiência")
+                col_i1, col_i2, col_i3 = st.columns(3)
+
+                with col_i1:
+                    st.metric(
+                        label="Tempo Estimado Manual",
+                        value=f"~{tempo_manual_horas:.1f} Horas",
+                        delta=f"↑ {total_itens_processados} itens analisados",
+                        delta_color="off"
+                    )
+
+                with col_i2:
+                    st.metric(
+                        label="Tempo com automação",
+                        value=f"{tempo_execucao:.1f} s",
+                        delta="↑ Processamento automatizado",
+                        delta_color="normal"
+                    )
+
+                with col_i3:
+                    st.metric(
+                        label="Ganho estimado de eficiência",
+                        value=f"{ganho_eficiencia:.1f}%",
+                        delta=f"↑ ↑ {vezes_mais_rapido:.0f}x mais rápido",
+                        delta_color="normal"
+                    )
 
                 st.info(
                     f"👤 Análise realizada por: "
