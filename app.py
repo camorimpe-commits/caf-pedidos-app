@@ -224,61 +224,73 @@ def ler_arquivo_seguro(file_obj, filename):
         return None
 
 
-def extrair_dados_pdf(file_pdf):
-    """Extrai os dados da Requisição em PDF utilizando leitura por coordenadas."""
+def extrair_dados_pdf_multiplos(files_pdf):
+    """Extrai os dados de uma lista de Requisições em PDF por coordenadas."""
     dados_processados = []
 
-    with pdfplumber.open(file_pdf) as pdf:
-        for pagina in pdf.pages:
-            words = pagina.extract_words()
+    for file_pdf in files_pdf:
+        with pdfplumber.open(file_pdf) as pdf:
+            for pagina in pdf.pages:
+                words = pagina.extract_words()
 
-            linhas_dict = {}
-            for w in words:
-                top_key = round(w['top'] / 3) * 3
-                if top_key not in linhas_dict:
-                    linhas_dict[top_key] = []
-                linhas_dict[top_key].append(w)
+                linhas_dict = {}
+                for w in words:
+                    top_key = round(w['top'] / 3) * 3
+                    if top_key not in linhas_dict:
+                        linhas_dict[top_key] = []
+                    linhas_dict[top_key].append(w)
 
-            for top in sorted(linhas_dict.keys()):
-                linha_words = sorted(linhas_dict[top], key=lambda x: x['x0'])
-                texto_linha = " ".join([w['text'] for w in linha_words])
+                for top in sorted(linhas_dict.keys()):
+                    linha_words = sorted(linhas_dict[top], key=lambda x: x['x0'])
+                    texto_linha = " ".join([w['text'] for w in linha_words])
 
-                if "Justificativa:" in texto_linha or "Página" in texto_linha or ("Produto" in texto_linha and "Programa" in texto_linha):
-                    continue
+                    if "Justificativa:" in texto_linha or "Página" in texto_linha or ("Produto" in texto_linha and "Programa" in texto_linha):
+                        continue
 
-                col_produto, col_programa, col_quantidade = [], [], []
+                    col_produto, col_programa, col_quantidade = [], [], []
 
-                for w in linha_words:
-                    x = w['x0']
-                    if x < 350:
-                        col_produto.append(w['text'])
-                    elif 350 <= x < 490:
-                        col_programa.append(w['text'])
-                    else:
-                        col_quantidade.append(w['text'])
+                    for w in linha_words:
+                        x = w['x0']
+                        if x < 350:
+                            col_produto.append(w['text'])
+                        elif 350 <= x < 490:
+                            col_programa.append(w['text'])
+                        else:
+                            col_quantidade.append(w['text'])
 
-                txt_prod = " ".join(col_produto).strip()
-                txt_prog = " ".join(col_programa).strip()
-                txt_qtd = " ".join(col_quantidade).strip()
+                    txt_prod = " ".join(col_produto).strip()
+                    txt_prog = " ".join(col_programa).strip()
+                    txt_qtd = " ".join(col_quantidade).strip()
 
-                match_cod = re.match(r'^(\d+)\s*[-*]*\s*(.*)', txt_prod)
-                if match_cod and txt_qtd:
-                    codigo = match_cod.group(1)
-                    nome_produto = match_cod.group(2).strip()
+                    match_cod = re.match(r'^(\d+)\s*[-*]*\s*(.*)', txt_prod)
+                    if match_cod and txt_qtd:
+                        codigo = match_cod.group(1)
+                        nome_produto = match_cod.group(2).strip()
 
-                    try:
-                        qtd_requisicao = int(txt_qtd.replace(".", "").replace(",", ""))
-                    except ValueError:
-                        qtd_requisicao = 0
+                        try:
+                            qtd_requisicao = int(txt_qtd.replace(".", "").replace(",", ""))
+                        except ValueError:
+                            qtd_requisicao = 0
 
-                    dados_processados.append({
-                        "codigo_produto": codigo,
-                        "produto_pdf": nome_produto,
-                        "PROGRAMA DE SAÚDE": txt_prog,
-                        "qtd_solicitada_pdf": qtd_requisicao
-                    })
+                        dados_processados.append({
+                            "codigo_produto": codigo,
+                            "produto_pdf": nome_produto,
+                            "PROGRAMA DE SAÚDE": txt_prog,
+                            "qtd_solicitada_pdf": qtd_requisicao
+                        })
 
-    return pd.DataFrame(dados_processados)
+    if not dados_processados:
+        return pd.DataFrame()
+
+    df_pdf_concat = pd.DataFrame(dados_processados)
+    
+    df_pdf_agrupado = df_pdf_concat.groupby("codigo_produto", as_index=False).agg({
+        "produto_pdf": "first",
+        "PROGRAMA DE SAÚDE": "first",
+        "qtd_solicitada_pdf": "sum"
+    })
+
+    return df_pdf_agrupado
 
 
 def normalizar_texto(texto):
@@ -746,7 +758,7 @@ def processar_categoria(
 # ============================================================
 st.title("📦 Sistema de Automação para Análise de Pedidos")
 st.markdown(
-    "Bem-vindo(a)! Faça o upload do estoque, das planilhas de pedido e da requisição em PDF "
+    "Bem-vindo(a)! Faça o upload do estoque, das planilhas de pedido e das requisições em PDF "
     "para gerar a recomendação de envios automaticamente."
 )
 
@@ -817,9 +829,10 @@ with col2:
 
 with col3:
     st.subheader("3. Requisição em PDF")
-    file_requisicao_pdf = st.file_uploader(
-        "Selecione a Requisição de Produtos (PDF)",
+    files_requisicao_pdf = st.file_uploader(
+        "Selecione as Requisições (PDF) - MMH / Meds",
         type=["pdf"],
+        accept_multiple_files=True,
         key="upload_pdf"
     )
 
@@ -838,7 +851,7 @@ if st.button(
         st.warning("⚠️ Por favor, faça o upload de pelo menos uma planilha de pedido.")
 
     else:
-        with st.spinner("Processando dados, lendo requisição em PDF e cruzando lotes..."):
+        with st.spinner("Processando dados, lendo requisições em PDF e cruzando lotes..."):
             hoje = pd.Timestamp.today().normalize()
 
             usuario_analisador = st.session_state.get(
@@ -846,11 +859,11 @@ if st.button(
                 "Desconhecido",
             )
 
-            # 1. Leitura e extração do PDF da Requisição (se fornecido)
+            # 1. Leitura e extração dos PDFs das Requisições
             df_pdf = pd.DataFrame()
-            if file_requisicao_pdf:
-                df_pdf = extrair_dados_pdf(file_requisicao_pdf)
-                st.toast("📄 Requisição em PDF processada com sucesso!", icon="✅")
+            if files_requisicao_pdf:
+                df_pdf = extrair_dados_pdf_multiplos(files_requisicao_pdf)
+                st.toast(f"📄 {len(files_requisicao_pdf)} arquivo(s) PDF de requisição processado(s)!", icon="✅")
 
             # 2. Carregar Estoque CAF
             df_estoque_caf = ler_arquivo_seguro(
@@ -990,6 +1003,9 @@ if st.button(
 
                             df_base_cat.drop(columns=["codigo_limpo"], inplace=True)
 
+                            # FILTRAGEM ESTRITA: Manter APENAS os itens solicitados no PDF
+                            df_base_cat = df_base_cat[df_base_cat["qtd_solicitada_pdf"] > 0].copy()
+
                         resultados_categorias[categoria] = df_base_cat
 
                         if not df_lotes_cat.empty:
@@ -1005,14 +1021,13 @@ if st.button(
                 else pd.DataFrame()
             )
 
-            # Cálculo de Tempo e Métricas de Eficiência da Imagem
+            # Cálculo de Tempo e Métricas de Eficiência
             tempo_execucao = time.time() - tempo_inicio
             if tempo_execucao <= 0:
                 tempo_execucao = 0.1
 
             total_itens_processados = sum(len(df) for df in resultados_categorias.values())
             
-            # Cálculo do tempo estimado manual (considerando ~12 segundos por item no processo manual)
             tempo_manual_segundos = total_itens_processados * 12
             tempo_manual_horas = tempo_manual_segundos / 3600
 
@@ -1029,7 +1044,7 @@ if st.button(
                 st.success("✅ Processamento concluído com sucesso!")
 
                 # ============================================================
-                # CARDS DE IMPACTO E GANHO DE EFICIÊNCIA (CONFORME A IMAGEM)
+                # CARDS DE IMPACTO E GANHO DE EFICIÊNCIA (NO TOPO)
                 # ============================================================
                 st.markdown("### ⚡ Impacto e Ganho de Eficiência")
                 col_i1, col_i2, col_i3 = st.columns(3)
@@ -1064,34 +1079,11 @@ if st.button(
                     f"({st.session_state.get('logged_in_registro', '-')})"
                 )
 
-                # 5. Gerar arquivo Excel em memória para Download
-                buffer_excel = io.BytesIO()
-
-                with pd.ExcelWriter(buffer_excel, engine="xlsxwriter") as writer:
-                    for cat, df_cat in resultados_categorias.items():
-                        colunas_descarte = [c for c in df_cat.columns if c.endswith("_chave")]
-                        df_export = df_cat.drop(columns=colunas_descarte, errors="ignore")
-                        df_export.to_excel(writer, sheet_name=cat[:31], index=False)
-
-                    if not df_lotes_fefo_total.empty:
-                        colunas_descarte_fefo = [c for c in df_lotes_fefo_total.columns if c.endswith("_chave")]
-                        df_fefo_export = df_lotes_fefo_total.drop(columns=colunas_descarte_fefo, errors="ignore")
-                        df_fefo_export.to_excel(writer, sheet_name="Separacao_Lotes_FEFO", index=False)
-
-                buffer_excel.seek(0)
-
-                st.download_button(
-                    label="📥 Baixar Recomendação Final em Excel (.xlsx)",
-                    data=buffer_excel,
-                    file_name=f"recomendacao_caf_{hoje.strftime('%Y%m%d')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    type="primary",
-                    use_container_width=True
-                )
-
                 st.markdown("---")
 
-                # Visualização em abas no Streamlit
+                # ============================================================
+                # VISUALIZAÇÃO EM ABAS / TABELAS (PRIMEIRO)
+                # ============================================================
                 abas = st.tabs(
                     list(resultados_categorias.keys())
                     + (
@@ -1143,3 +1135,32 @@ if st.button(
                             df_lotes_fefo_total,
                             use_container_width=True,
                         )
+
+                st.markdown("---")
+
+                # ============================================================
+                # BOTÃO DE DOWNLOAD DO EXCEL (NAPARTE BAIXA DA TELA / APÓS TABELAS)
+                # ============================================================
+                buffer_excel = io.BytesIO()
+
+                with pd.ExcelWriter(buffer_excel, engine="xlsxwriter") as writer:
+                    for cat, df_cat in resultados_categorias.items():
+                        colunas_descarte = [c for c in df_cat.columns if c.endswith("_chave")]
+                        df_export = df_cat.drop(columns=colunas_descarte, errors="ignore")
+                        df_export.to_excel(writer, sheet_name=cat[:31], index=False)
+
+                    if not df_lotes_fefo_total.empty:
+                        colunas_descarte_fefo = [c for c in df_lotes_fefo_total.columns if c.endswith("_chave")]
+                        df_fefo_export = df_lotes_fefo_total.drop(columns=colunas_descarte_fefo, errors="ignore")
+                        df_fefo_export.to_excel(writer, sheet_name="Separacao_Lotes_FEFO", index=False)
+
+                buffer_excel.seek(0)
+
+                st.download_button(
+                    label="📥 Baixar Recomendação Final em Excel (.xlsx)",
+                    data=buffer_excel,
+                    file_name=f"recomendacao_caf_{hoje.strftime('%Y%m%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True
+                )
