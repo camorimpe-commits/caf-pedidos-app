@@ -480,34 +480,33 @@ def processar_categoria(
     df["estoque"] = numero_br_para_float(df["estoque"])
     df["demanda_nao_atendida"] = numero_br_para_float(df["demanda_nao_atendida"])
 
+    # Agrupamento estrito sem PROGRAMA DE SAÚDE para evitar duplicidades no resultado final
     chaves_agrupamento = [
         "unidade",
         "tipo_produto",
         "produto",
-        "PROGRAMA DE SAÚDE",
     ]
 
     if "codigo_produto" in df.columns:
-        df["codigo_produto"] = df["codigo_produto"].apply(limpar_codigo_produto)
-
         chaves_agrupamento = [
             "unidade",
             "tipo_produto",
             "codigo_produto",
             "produto",
-            "PROGRAMA DE SAÚDE",
         ]
 
     df_base = df.groupby(chaves_agrupamento, as_index=False).agg(
         cm=("cm", "max"),
         estoque=("estoque", "sum"),
         demanda_nao_atendida=("demanda_nao_atendida", "sum"),
+        **({"PROGRAMA DE SAÚDE": ("PROGRAMA DE SAÚDE", "first")} if "PROGRAMA DE SAÚDE" in df.columns else {})
     )
 
     fator_alvo = DIAS_ALVO / DIAS_MES
 
     df_base["estoque_alvo"] = df_base["cm"] * fator_alvo
 
+    # Cálculo da necessidade bruta interna
     df_base["necessidade_bruta"] = (
         df_base["estoque_alvo"]
         + df_base["demanda_nao_atendida"]
@@ -748,6 +747,9 @@ def processar_categoria(
         errors="coerce",
     ).dt.strftime("%d/%m/%Y")
 
+    # Remoção explícita da coluna necessidade_bruta da exportação final
+    df_base = df_base.drop(columns=["necessidade_bruta"], errors="ignore")
+
     return (
         df_base,
         df_lotes_fefo,
@@ -773,7 +775,7 @@ with st.sidebar:
         "Dias Alvo de Estoque (Cobertura)",
         min_value=15,
         max_value=90,
-        value=45,
+        value=60,  # Valor padrão fixado para 60 dias
         step=5,
     )
 
@@ -983,8 +985,8 @@ if st.button(
                     if df_base_cat is not None:
                         # Cruza com a quantidade solicitada e programa de saúde do PDF se existente
                         if not df_pdf.empty and "codigo_produto" in df_base_cat.columns:
-                            df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].apply(limpar_codigo_produto)
-                            df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].apply(limpar_codigo_produto)
+                            df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].astype(str).str.strip()
+                            df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].astype(str).str.strip()
 
                             cols_para_merge = ["codigo_limpo", "qtd_solicitada_pdf"]
                             if "PROGRAMA DE SAÚDE" in df_pdf.columns:
@@ -1141,7 +1143,7 @@ if st.button(
                 st.markdown("---")
 
                 # ============================================================
-                # BOTÃO DE DOWNLOAD DO EXCEL (NAPARTE BAIXA DA TELA / APÓS TABELAS)
+                # BOTÃO DE DOWNLOAD DO EXCEL (NA PARTE BAIXA DA TELA / APÓS TABELAS)
                 # ============================================================
                 buffer_excel = io.BytesIO()
 
