@@ -488,6 +488,8 @@ def processar_categoria(
     ]
 
     if "codigo_produto" in df.columns:
+        df["codigo_produto"] = df["codigo_produto"].apply(limpar_codigo_produto)
+
         chaves_agrupamento = [
             "unidade",
             "tipo_produto",
@@ -981,8 +983,8 @@ if st.button(
                     if df_base_cat is not None:
                         # Cruza com a quantidade solicitada e programa de saúde do PDF se existente
                         if not df_pdf.empty and "codigo_produto" in df_base_cat.columns:
-                            df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].astype(str).str.strip()
-                            df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].astype(str).str.strip()
+                            df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].apply(limpar_codigo_produto)
+                            df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].apply(limpar_codigo_produto)
 
                             cols_para_merge = ["codigo_limpo", "qtd_solicitada_pdf"]
                             if "PROGRAMA DE SAÚDE" in df_pdf.columns:
