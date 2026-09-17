@@ -173,151 +173,12 @@ DIAS_MES = 30
 
 
 # ============================================================
-# GERADOR DE PDF (CORRIGIDO ALINHAMENTO E LARGURAS)
+# EXTRAÇÃO DO PDF MANTENDO A ORDEM ORIGINAL
 # ============================================================
-def gerar_pdf_atendimento(
-    df_resultado, nome_unidade, num_requisicao, usuario_analista, titulo_cat=""
-):
-    buffer = io.BytesIO()
-
-    # Margens ajustadas para 15pt para maximizar a área impressa da folha A4 em LandScape (792pt totais)
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=landscape(A4),
-        rightMargin=15,
-        leftMargin=15,
-        topMargin=15,
-        bottomMargin=15,
-    )
-
-    elements = []
-    styles = getSampleStyleSheet()
-
-    estilo_titulo = ParagraphStyle(
-        "TituloPDF",
-        parent=styles["Heading2"],
-        fontSize=13,
-        leading=15,
-        textColor=colors.HexColor("#1e3a8a"),
-        spaceAfter=4,
-    )
-
-    estilo_info = ParagraphStyle(
-        "InfoPDF",
-        parent=styles["Normal"],
-        fontSize=9,
-        leading=11,
-        textColor=colors.HexColor("#374151"),
-        spaceAfter=8,
-    )
-
-    # Estilos com wordWrap ativado para quebras limpas dentro das células
-    estilo_celula = ParagraphStyle(
-        "CelulaPDF", parent=styles["Normal"], fontSize=7.5, leading=9.5
-    )
-
-    estilo_celula_status = ParagraphStyle(
-        "CelulaStatusPDF", parent=styles["Normal"], fontSize=7.5, leading=9.5
-    )
-
-    titulo_doc = (
-        f"<b>RELATÓRIO DE RECOMENDAÇÃO DE ATENDIMENTO - CAF ({titulo_cat})</b>"
-        if titulo_cat
-        else "<b>RELATÓRIO DE RECOMENDAÇÃO DE ATENDIMENTO - CAF</b>"
-    )
-    elements.append(Paragraph(titulo_doc, estilo_titulo))
-
-    info_texto = f"<b>Unidade:</b> {nome_unidade} | <b>Req N°:</b> {num_requisicao} | <b>Analisado por:</b> {usuario_analista}"
-    elements.append(Paragraph(info_texto, estilo_info))
-
-    dados_tabela = [[
-        "Cód.",
-        "Descrição do Produto",
-        "Programa de Saúde",
-        "Qtd Aut.",
-        "Status Atendimento",
-    ]]
-
-    for _, row in df_resultado.iterrows():
-        dados_tabela.append([
-            str(row.get("codigo_produto", "")),
-            Paragraph(str(row.get("produto", "")), estilo_celula),
-            Paragraph(str(row.get("PROGRAMA DE SAÚDE", "")), estilo_celula),
-            str(int(row.get("qtd_autorizada_caf", 0))),
-            Paragraph(
-                str(row.get("status_atendimento_caf", "")), estilo_celula_status
-            ),
-        ])
-
-    # Soma das larguras: 45 + 310 + 175 + 50 + 220 = 800pt (Encaixa na página sem corte)
-    tabela = Table(
-        dados_tabela, colWidths=[45, 310, 175, 50, 220], repeatRows=1
-    )
-    tabela.setStyle(
-        TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-            ("ALIGN", (0, 0), (0, -1), "CENTER"),
-            ("ALIGN", (3, 0), (3, -1), "CENTER"),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, 0), 8),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("LEFTPADDING", (0, 0), (-1, -1), 4),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ])
-    )
-
-    elements.append(tabela)
-    doc.build(elements)
-
-    buffer.seek(0)
-    return buffer
-
-
-# ============================================================
-# GERADOR DE EXCEL MULTI-ABAS
-# ============================================================
-def gerar_excel_completo(resultados_dict, df_fefo):
-    output = io.BytesIO()
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
-        for cat, df_cat in resultados_dict.items():
-            nome_aba = cat[:31]
-            df_cat.to_excel(writer, sheet_name=nome_aba, index=False)
-
-        if not df_fefo.empty:
-            df_fefo.to_excel(
-                writer, sheet_name="Separacao_FEFO", index=False
-            )
-
-    output.seek(0)
-    return output
-
-
-# ============================================================
-# FUNÇÕES DE PROCESSAMENTO
-# ============================================================
-@st.cache_data(show_spinner=False)
-def ler_arquivo_seguro(file_obj, filename):
-    try:
-        if filename.endswith((".xls", ".xlsx")):
-            return pd.read_excel(file_obj)
-        else:
-            try:
-                file_obj.seek(0)
-                return pd.read_csv(file_obj, sep=";", encoding="utf-8")
-            except UnicodeDecodeError:
-                file_obj.seek(0)
-                return pd.read_csv(file_obj, sep=";", encoding="latin-1")
-    except Exception as e:
-        st.error(f"Erro ao ler o arquivo {filename}: {e}")
-        return None
-
-
 def extrair_dados_pdf_multiplos(files_pdf):
     dados_processados = []
+    ordem_global = 0
+
     for file_pdf in files_pdf:
         with pdfplumber.open(file_pdf) as pdf:
             for pagina in pdf.pages:
@@ -371,21 +232,172 @@ def extrair_dados_pdf_multiplos(files_pdf):
                             qtd_requisicao = 0
 
                         dados_processados.append({
+                            "ordem_pdf": ordem_global,
                             "codigo_produto": codigo,
                             "produto_pdf": nome_produto,
                             "PROGRAMA DE SAÚDE": txt_prog,
                             "qtd_solicitada_pdf": qtd_requisicao,
                         })
+                        ordem_global += 1
 
     if not dados_processados:
         return pd.DataFrame()
 
     df_pdf_concat = pd.DataFrame(dados_processados)
     return df_pdf_concat.groupby("codigo_produto", as_index=False).agg({
+        "ordem_pdf": "min",
         "produto_pdf": "first",
         "PROGRAMA DE SAÚDE": "first",
         "qtd_solicitada_pdf": "sum",
     })
+
+
+# ============================================================
+# GERADOR DE PDF DA RECOMENDAÇÃO
+# ============================================================
+def gerar_pdf_atendimento(
+    df_resultado, nome_unidade, num_requisicao, usuario_analista, titulo_cat=""
+):
+    buffer = io.BytesIO()
+
+    if "ordem_pdf" in df_resultado.columns:
+        df_resultado = df_resultado.sort_values(
+            "ordem_pdf", na_position="last"
+        )
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        rightMargin=15,
+        leftMargin=15,
+        topMargin=15,
+        bottomMargin=15,
+    )
+
+    elements = []
+    styles = getSampleStyleSheet()
+
+    estilo_titulo = ParagraphStyle(
+        "TituloPDF",
+        parent=styles["Heading2"],
+        fontSize=13,
+        leading=15,
+        textColor=colors.HexColor("#1e3a8a"),
+        spaceAfter=4,
+    )
+
+    estilo_info = ParagraphStyle(
+        "InfoPDF",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=11,
+        textColor=colors.HexColor("#374151"),
+        spaceAfter=8,
+    )
+
+    estilo_celula = ParagraphStyle(
+        "CelulaPDF", parent=styles["Normal"], fontSize=7.5, leading=9.5
+    )
+
+    estilo_celula_status = ParagraphStyle(
+        "CelulaStatusPDF", parent=styles["Normal"], fontSize=7.5, leading=9.5
+    )
+
+    titulo_doc = (
+        f"<b>RELATÓRIO DE RECOMENDAÇÃO DE ATENDIMENTO - CAF ({titulo_cat})</b>"
+        if titulo_cat
+        else "<b>RELATÓRIO DE RECOMENDAÇÃO DE ATENDIMENTO - CAF</b>"
+    )
+    elements.append(Paragraph(titulo_doc, estilo_titulo))
+
+    info_texto = f"<b>Unidade:</b> {nome_unidade} | <b>Req N°:</b> {num_requisicao} | <b>Analisado por:</b> {usuario_analista}"
+    elements.append(Paragraph(info_texto, estilo_info))
+
+    dados_tabela = [[
+        "Cód.",
+        "Descrição do Produto",
+        "Programa de Saúde",
+        "Qtd Aut.",
+        "Status Atendimento",
+    ]]
+
+    for _, row in df_resultado.iterrows():
+        dados_tabela.append([
+            str(row.get("codigo_produto", "")),
+            Paragraph(str(row.get("produto", "")), estilo_celula),
+            Paragraph(str(row.get("PROGRAMA DE SAÚDE", "")), estilo_celula),
+            str(int(row.get("qtd_autorizada_caf", 0))),
+            Paragraph(
+                str(row.get("status_atendimento_caf", "")), estilo_celula_status
+            ),
+        ])
+
+    tabela = Table(
+        dados_tabela, colWidths=[45, 310, 175, 50, 220], repeatRows=1
+    )
+    tabela.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+            ("ALIGN", (0, 0), (0, -1), "CENTER"),
+            ("ALIGN", (3, 0), (3, -1), "CENTER"),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ])
+    )
+
+    elements.append(tabela)
+    doc.build(elements)
+
+    buffer.seek(0)
+    return buffer
+
+
+# ============================================================
+# GERADOR DE EXCEL MULTI-ABAS
+# ============================================================
+def gerar_excel_completo(resultados_dict, df_fefo):
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        for cat, df_cat in resultados_dict.items():
+            if "ordem_pdf" in df_cat.columns:
+                df_cat = df_cat.sort_values("ordem_pdf", na_position="last")
+            nome_aba = cat[:31]
+            df_cat.to_excel(writer, sheet_name=nome_aba, index=False)
+
+        if not df_fefo.empty:
+            df_fefo.to_excel(
+                writer, sheet_name="Separacao_FEFO", index=False
+            )
+
+    output.seek(0)
+    return output
+
+
+# ============================================================
+# FUNÇÕES DE PROCESSAMENTO
+# ============================================================
+@st.cache_data(show_spinner=False)
+def ler_arquivo_seguro(file_obj, filename):
+    try:
+        if filename.endswith((".xls", ".xlsx")):
+            return pd.read_excel(file_obj)
+        else:
+            try:
+                file_obj.seek(0)
+                return pd.read_csv(file_obj, sep=";", encoding="utf-8")
+            except UnicodeDecodeError:
+                file_obj.seek(0)
+                return pd.read_csv(file_obj, sep=";", encoding="latin-1")
+    except Exception as e:
+        st.error(f"Erro ao ler o arquivo {filename}: {e}")
+        return None
 
 
 def normalizar_texto(texto):
@@ -931,6 +943,7 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                             cols_para_merge = [
                                 "codigo_limpo",
                                 "qtd_solicitada_pdf",
+                                "ordem_pdf",
                             ]
                             if "PROGRAMA DE SAÚDE" in df_pdf.columns:
                                 cols_para_merge.append("PROGRAMA DE SAÚDE")
@@ -963,6 +976,9 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                             df_base_cat = df_base_cat[
                                 df_base_cat["qtd_solicitada_pdf"] > 0
                             ].copy()
+                            df_base_cat = df_base_cat.sort_values(
+                                "ordem_pdf", na_position="last"
+                            )
 
                         resultados_categorias[categoria] = df_base_cat
                         if not df_lotes_cat.empty:
@@ -978,6 +994,7 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                 else pd.DataFrame()
             )
             st.session_state["tempo_execucao"] = tempo_execucao
+            st.session_state["total_itens_pdf"] = len(df_pdf)
 
             st.success("✅ Processamento concluído!")
 
@@ -994,15 +1011,23 @@ if "resultados_categorias" in st.session_state and st.session_state[
     tempo_exec = st.session_state.get("tempo_execucao", 0.0)
 
     df_consolidado = pd.concat(resultados.values(), ignore_index=True)
+    if "ordem_pdf" in df_consolidado.columns:
+        df_consolidado = df_consolidado.sort_values(
+            "ordem_pdf", na_position="last"
+        )
 
-    # REINCLUÍDO: MÉTRICAS DE EFICIÊNCIA DO PROCESSAMENTO
+    # Contagem total considerando PDF ou consolidado
+    total_itens_analisados = st.session_state.get(
+        "total_itens_pdf", len(df_consolidado)
+    )
+
     st.markdown("---")
     st.subheader("⚡ Eficiência do Processamento")
     m_col1, m_col2, m_col3, m_col4 = st.columns(4)
     with m_col1:
         st.metric("Tempo de Processamento", f"{tempo_exec:.2f} s")
     with m_col2:
-        st.metric("Total Itens Analisados", len(df_consolidado))
+        st.metric("Total Itens Analisados", total_itens_analisados)
     with m_col3:
         qtd_atendida = len(
             df_consolidado[
@@ -1018,10 +1043,11 @@ if "resultados_categorias" in st.session_state and st.session_state[
     st.markdown("---")
     st.subheader("📊 Visualização por Categoria")
 
-    # Abas na tela principal para separar a visualização dos dados
     abas = st.tabs(list(resultados.keys()) + ["Consolidado Geral"])
     for i, (cat_nome, df_cat) in enumerate(resultados.items()):
         with abas[i]:
+            if "ordem_pdf" in df_cat.columns:
+                df_cat = df_cat.sort_values("ordem_pdf", na_position="last")
             st.dataframe(df_cat, use_container_width=True)
 
     with abas[-1]:
@@ -1032,7 +1058,6 @@ if "resultados_categorias" in st.session_state and st.session_state[
 
     exp_col1, exp_col2 = st.columns(2)
 
-    # REINCLUÍDO: BOTÃO DE EXPORTAÇÃO EM EXCEL
     with exp_col1:
         st.markdown("**1. Planilha Completa em Excel**")
         excel_bytes = gerar_excel_completo(resultados, df_lotes_fefo_total)
@@ -1044,7 +1069,6 @@ if "resultados_categorias" in st.session_state and st.session_state[
             use_container_width=True,
         )
 
-    # RECOMENDAÇÃO EM PDF SEPARADA POR CATEGORIA (MMH / MEDICAMENTOS / SAÚDE MENTAL)
     with exp_col2:
         st.markdown("**2. Documento em PDF (para HORUS / CAF)**")
 
