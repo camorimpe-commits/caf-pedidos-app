@@ -480,7 +480,6 @@ def processar_categoria(
     df["estoque"] = numero_br_para_float(df["estoque"])
     df["demanda_nao_atendida"] = numero_br_para_float(df["demanda_nao_atendida"])
 
-    # Agrupamento estrito sem PROGRAMA DE SAÚDE para evitar duplicidades no resultado final
     chaves_agrupamento = [
         "unidade",
         "tipo_produto",
@@ -506,7 +505,6 @@ def processar_categoria(
 
     df_base["estoque_alvo"] = df_base["cm"] * fator_alvo
 
-    # Cálculo da necessidade bruta interna
     df_base["necessidade_bruta"] = (
         df_base["estoque_alvo"]
         + df_base["demanda_nao_atendida"]
@@ -747,7 +745,6 @@ def processar_categoria(
         errors="coerce",
     ).dt.strftime("%d/%m/%Y")
 
-    # Remoção explícita da coluna necessidade_bruta da exportação final
     df_base = df_base.drop(columns=["necessidade_bruta"], errors="ignore")
 
     return (
@@ -775,7 +772,7 @@ with st.sidebar:
         "Dias Alvo de Estoque (Cobertura)",
         min_value=15,
         max_value=90,
-        value=60,  # Valor padrão fixado para 60 dias
+        value=60,
         step=5,
     )
 
@@ -863,13 +860,11 @@ if st.button(
                 "Desconhecido",
             )
 
-            # 1. Leitura e extração dos PDFs das Requisições
             df_pdf = pd.DataFrame()
             if files_requisicao_pdf:
                 df_pdf = extrair_dados_pdf_multiplos(files_requisicao_pdf)
                 st.toast(f"📄 {len(files_requisicao_pdf)} arquivo(s) PDF de requisição processado(s)!", icon="✅")
 
-            # 2. Carregar Estoque CAF
             df_estoque_caf = ler_arquivo_seguro(
                 file_estoque,
                 file_estoque.name,
@@ -945,7 +940,6 @@ if st.button(
             resultados_categorias = {}
             todas_lotes_fefo = []
 
-            # 3. Identificar categorias nos arquivos enviados
             arquivos_mapeados = {}
 
             for file_pedido in files_pedidos:
@@ -956,7 +950,6 @@ if st.button(
                         arquivos_mapeados[cat] = file_pedido
                         break
 
-            # 4. Processar na ordem
             for categoria in ORDEM_PROCESSAMENTO:
                 if categoria in arquivos_mapeados:
                     file_pedido = arquivos_mapeados[categoria]
@@ -983,7 +976,6 @@ if st.button(
                     )
 
                     if df_base_cat is not None:
-                        # Cruza com a quantidade solicitada e programa de saúde do PDF se existente
                         if not df_pdf.empty and "codigo_produto" in df_base_cat.columns:
                             df_base_cat["codigo_limpo"] = df_base_cat["codigo_produto"].astype(str).str.strip()
                             df_pdf["codigo_limpo"] = df_pdf["codigo_produto"].astype(str).str.strip()
@@ -1007,7 +999,6 @@ if st.button(
 
                             df_base_cat.drop(columns=["codigo_limpo"], inplace=True)
 
-                            # FILTRAGEM ESTRITA: Manter APENAS os itens solicitados no PDF
                             df_base_cat = df_base_cat[df_base_cat["qtd_solicitada_pdf"] > 0].copy()
 
                         resultados_categorias[categoria] = df_base_cat
@@ -1025,7 +1016,6 @@ if st.button(
                 else pd.DataFrame()
             )
 
-            # Cálculo de Tempo e Métricas de Eficiência
             tempo_execucao = time.time() - tempo_inicio
             if tempo_execucao <= 0:
                 tempo_execucao = 0.1
@@ -1038,133 +1028,151 @@ if st.button(
             ganho_eficiencia = ((tempo_manual_segundos - tempo_execucao) / tempo_manual_segundos * 100) if tempo_manual_segundos > 0 else 100.0
             vezes_mais_rapido = (tempo_manual_segundos / tempo_execucao) if tempo_execucao > 0 else 0
 
-            if not resultados_categorias:
-                st.error(
-                    "Nenhuma planilha de pedido foi processada com sucesso. "
-                    "Verifique os nomes dos arquivos (devem conter 'medicamento', 'mmh' ou 'saude mental')."
+            # Guardando os dados processados na Session State para persistirem na tela
+            st.session_state["processado"] = True
+            st.session_state["resultados_categorias"] = resultados_categorias
+            st.session_state["df_lotes_fefo_total"] = df_lotes_fefo_total
+            st.session_state["tempo_execucao"] = tempo_execucao
+            st.session_state["total_itens_processados"] = total_itens_processados
+            st.session_state["tempo_manual_horas"] = tempo_manual_horas
+            st.session_state["ganho_eficiencia"] = ganho_eficiencia
+            st.session_state["vezes_mais_rapido"] = vezes_mais_rapido
+            st.session_state["usuario_analisador"] = usuario_analisador
+            st.session_state["hoje_str"] = hoje.strftime('%Y%m%d')
+
+# ============================================================
+# EXIBIÇÃO PERSISTENTE DOS RESULTADOS
+# ============================================================
+if st.session_state.get("processado", False):
+    resultados_categorias = st.session_state["resultados_categorias"]
+    df_lotes_fefo_total = st.session_state["df_lotes_fefo_total"]
+
+    if not resultados_categorias:
+        st.error(
+            "Nenhuma planilha de pedido foi processada com sucesso. "
+            "Verifique os nomes dos arquivos (devem conter 'medicamento', 'mmh' ou 'saude mental')."
+        )
+    else:
+        st.success("✅ Processamento concluído com sucesso!")
+
+        # ============================================================
+        # CARDS DE IMPACTO E GANHO DE EFICIÊNCIA (NO TOPO)
+        # ============================================================
+        st.markdown("### ⚡ Impacto e Ganho de Eficiência")
+        col_i1, col_i2, col_i3 = st.columns(3)
+
+        with col_i1:
+            st.metric(
+                label="Tempo Estimado Manual",
+                value=f"~{st.session_state['tempo_manual_horas']:.1f} Horas",
+                delta=f"↑ {st.session_state['total_itens_processados']} itens analisados",
+                delta_color="off"
+            )
+
+        with col_i2:
+            st.metric(
+                label="Tempo com automação",
+                value=f"{st.session_state['tempo_execucao']:.1f} s",
+                delta="↑ Processamento automatizado",
+                delta_color="normal"
+            )
+
+        with col_i3:
+            st.metric(
+                label="Ganho estimado de eficiência",
+                value=f"{st.session_state['ganho_eficiencia']:.1f}%",
+                delta=f"↑ ↑ {st.session_state['vezes_mais_rapido']:.0f}x mais rápido",
+                delta_color="normal"
+            )
+
+        st.info(
+            f"👤 Análise realizada por: "
+            f"**{st.session_state['usuario_analisador']}** "
+            f"({st.session_state.get('logged_in_registro', '-')})"
+        )
+
+        st.markdown("---")
+
+        # ============================================================
+        # VISUALIZAÇÃO EM ABAS / TABELAS (PRIMEIRO)
+        # ============================================================
+        abas = st.tabs(
+            list(resultados_categorias.keys())
+            + (
+                ["Separação FEFO"]
+                if not df_lotes_fefo_total.empty
+                else []
+            )
+        )
+
+        for idx, (cat, df_cat) in enumerate(resultados_categorias.items()):
+            with abas[idx]:
+                itens_avaliados = len(df_cat)
+                itens_enviar = (df_cat["qtd_recomendada_envio"] > 0).sum()
+
+                col_m1, col_m2 = st.columns(2)
+                col_m1.metric("Itens Avaliados", itens_avaliados)
+                col_m2.metric("Itens para Envio Recomendado", itens_enviar)
+
+                colunas_visualizacao = [
+                    "unidade",
+                    "codigo_produto",
+                    "produto",
+                    "PROGRAMA DE SAÚDE",
+                    "qtd_solicitada_pdf",
+                    "cm",
+                    "estoque",
+                    "qtd_recomendada_envio",
+                    "qtd_autorizada_caf",
+                    "status_atendimento_caf",
+                    "Pedido analisado por",
+                ]
+
+                colunas_visualizacao = [
+                    c for c in colunas_visualizacao if c in df_cat.columns
+                ]
+
+                st.dataframe(
+                    df_cat[colunas_visualizacao],
+                    use_container_width=True,
                 )
 
-            else:
-                st.success("✅ Processamento concluído com sucesso!")
-
-                # ============================================================
-                # CARDS DE IMPACTO E GANHO DE EFICIÊNCIA (NO TOPO)
-                # ============================================================
-                st.markdown("### ⚡ Impacto e Ganho de Eficiência")
-                col_i1, col_i2, col_i3 = st.columns(3)
-
-                with col_i1:
-                    st.metric(
-                        label="Tempo Estimado Manual",
-                        value=f"~{tempo_manual_horas:.1f} Horas",
-                        delta=f"↑ {total_itens_processados} itens analisados",
-                        delta_color="off"
-                    )
-
-                with col_i2:
-                    st.metric(
-                        label="Tempo com automação",
-                        value=f"{tempo_execucao:.1f} s",
-                        delta="↑ Processamento automatizado",
-                        delta_color="normal"
-                    )
-
-                with col_i3:
-                    st.metric(
-                        label="Ganho estimado de eficiência",
-                        value=f"{ganho_eficiencia:.1f}%",
-                        delta=f"↑ ↑ {vezes_mais_rapido:.0f}x mais rápido",
-                        delta_color="normal"
-                    )
-
-                st.info(
-                    f"👤 Análise realizada por: "
-                    f"**{usuario_analisador}** "
-                    f"({st.session_state.get('logged_in_registro', '-')})"
+        if not df_lotes_fefo_total.empty:
+            with abas[-1]:
+                st.metric(
+                    "Total de Lotes Separados",
+                    len(df_lotes_fefo_total),
+                )
+                st.dataframe(
+                    df_lotes_fefo_total,
+                    use_container_width=True,
                 )
 
-                st.markdown("---")
+        st.markdown("---")
 
-                # ============================================================
-                # VISUALIZAÇÃO EM ABAS / TABELAS (PRIMEIRO)
-                # ============================================================
-                abas = st.tabs(
-                    list(resultados_categorias.keys())
-                    + (
-                        ["Separação FEFO"]
-                        if not df_lotes_fefo_total.empty
-                        else []
-                    )
-                )
+        # ============================================================
+        # BOTÃO DE DOWNLOAD DO EXCEL (NA PARTE BAIXA DA TELA / APÓS TABELAS)
+        # ============================================================
+        buffer_excel = io.BytesIO()
 
-                for idx, (cat, df_cat) in enumerate(resultados_categorias.items()):
-                    with abas[idx]:
-                        itens_avaliados = len(df_cat)
-                        itens_enviar = (df_cat["qtd_recomendada_envio"] > 0).sum()
+        with pd.ExcelWriter(buffer_excel, engine="xlsxwriter") as writer:
+            for cat, df_cat in resultados_categorias.items():
+                colunas_descarte = [c for c in df_cat.columns if c.endswith("_chave")]
+                df_export = df_cat.drop(columns=colunas_descarte, errors="ignore")
+                df_export.to_excel(writer, sheet_name=cat[:31], index=False)
 
-                        col_m1, col_m2 = st.columns(2)
-                        col_m1.metric("Itens Avaliados", itens_avaliados)
-                        col_m2.metric("Itens para Envio Recomendado", itens_enviar)
+            if not df_lotes_fefo_total.empty:
+                colunas_descarte_fefo = [c for c in df_lotes_fefo_total.columns if c.endswith("_chave")]
+                df_fefo_export = df_lotes_fefo_total.drop(columns=colunas_descarte_fefo, errors="ignore")
+                df_fefo_export.to_excel(writer, sheet_name="Separacao_Lotes_FEFO", index=False)
 
-                        colunas_visualizacao = [
-                            "unidade",
-                            "codigo_produto",
-                            "produto",
-                            "PROGRAMA DE SAÚDE",
-                            "qtd_solicitada_pdf",
-                            "cm",
-                            "estoque",
-                            "qtd_recomendada_envio",
-                            "qtd_autorizada_caf",
-                            "status_atendimento_caf",
-                            "Pedido analisado por",
-                        ]
+        buffer_excel.seek(0)
 
-                        colunas_visualizacao = [
-                            c for c in colunas_visualizacao if c in df_cat.columns
-                        ]
-
-                        st.dataframe(
-                            df_cat[colunas_visualizacao],
-                            use_container_width=True,
-                        )
-
-                if not df_lotes_fefo_total.empty:
-                    with abas[-1]:
-                        st.metric(
-                            "Total de Lotes Separados",
-                            len(df_lotes_fefo_total),
-                        )
-                        st.dataframe(
-                            df_lotes_fefo_total,
-                            use_container_width=True,
-                        )
-
-                st.markdown("---")
-
-                # ============================================================
-                # BOTÃO DE DOWNLOAD DO EXCEL (NA PARTE BAIXA DA TELA / APÓS TABELAS)
-                # ============================================================
-                buffer_excel = io.BytesIO()
-
-                with pd.ExcelWriter(buffer_excel, engine="xlsxwriter") as writer:
-                    for cat, df_cat in resultados_categorias.items():
-                        colunas_descarte = [c for c in df_cat.columns if c.endswith("_chave")]
-                        df_export = df_cat.drop(columns=colunas_descarte, errors="ignore")
-                        df_export.to_excel(writer, sheet_name=cat[:31], index=False)
-
-                    if not df_lotes_fefo_total.empty:
-                        colunas_descarte_fefo = [c for c in df_lotes_fefo_total.columns if c.endswith("_chave")]
-                        df_fefo_export = df_lotes_fefo_total.drop(columns=colunas_descarte_fefo, errors="ignore")
-                        df_fefo_export.to_excel(writer, sheet_name="Separacao_Lotes_FEFO", index=False)
-
-                buffer_excel.seek(0)
-
-                st.download_button(
-                    label="📥 Baixar Recomendação Final em Excel (.xlsx)",
-                    data=buffer_excel,
-                    file_name=f"recomendacao_caf_{hoje.strftime('%Y%m%d')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    type="primary",
-                    use_container_width=True
-                )
+        st.download_button(
+            label="📥 Baixar Recomendação Final em Excel (.xlsx)",
+            data=buffer_excel,
+            file_name=f"recomendacao_caf_{st.session_state['hoje_str']}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True
+        )
