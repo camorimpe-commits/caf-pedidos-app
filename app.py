@@ -982,47 +982,20 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                             if "PROGRAMA DE SAÚDE" in df_pdf.columns:
                                 cols_para_merge.append("PROGRAMA DE SAÚDE")
 
-                            df_base_cat = df_base_cat.merge(
+                           df_base_cat = df_base_cat.merge(
                                 df_pdf[cols_para_merge],
                                 on="codigo_limpo",
                                 how="left",
                                 suffixes=("", "_pdf"),
                             )
                             
-# REGRA ESPECIAL: CM == 0 E ESTOQUE == 0
-# Força a recomendação a ser exatamente a quantidade solicitada no PDF (Coluna W)
-# -------------------------------------------------------------------
-                            mask_sem_historico = (df_base_cat["cm"] == 0) & (df_base_cat["estoque"] == 0)
-
-# 1. Atualiza a quantidade recomendada com o valor solicitado no PDF
-                            df_base_cat.loc[mask_sem_historico, "qtd_recomendada_envio"] = df_base_cat.loc[
-                                mask_sem_historico, "qtd_solicitada_pdf"
-                            ]
-
-# 2. Atualiza o texto da recomendação
-                            df_base_cat.loc[mask_sem_historico, "recomendacao_unidade"] = (
-                                "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
-                            )
-
-# 3. Recalcula a quantidade autorizada e o status do atendimento CAF
-                            df_base_cat["qtd_autorizada_caf"] = df_base_cat.apply(
-                                lambda r: ajustar_qtd_por_fator_embalagem(
-                                    r["qtd_recomendada_envio"],
-                                    r["fator_embalagem"],
-                                    r["estoque_caf_total"],
-                                ),
-                                axis=1,
-                            ).astype(int)
-                            
-                            df_base_cat["status_atendimento_caf"] = df_base_cat.apply(
-                                classificar_atendimento_caf, axis=1
-                            )
-# -------------------------------------------------------------------
+                            # 1. TRATA PRIMEIRO OS DADOS VINDO DO PDF
                             df_base_cat["qtd_solicitada_pdf"] = (
                                 df_base_cat["qtd_solicitada_pdf"]
                                 .fillna(0)
                                 .astype(int)
                             )
+
                             if "PROGRAMA DE SAÚDE_pdf" in df_base_cat.columns:
                                 df_base_cat["PROGRAMA DE SAÚDE"] = df_base_cat[
                                     "PROGRAMA DE SAÚDE_pdf"
@@ -1034,6 +1007,35 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                                     inplace=True,
                                 )
 
+                            # 2. APLICA A REGRA ESPECIAL (AGORA A COLUNA W JÁ TEM VALOR VÁLIDO)
+                            mask_sem_historico = (df_base_cat["cm"] == 0) & (df_base_cat["estoque"] == 0)
+
+                            # Copia a quantidade solicitada no PDF (coluna W) para a recomendação
+                            df_base_cat.loc[mask_sem_historico, "qtd_recomendada_envio"] = df_base_cat.loc[
+                                mask_sem_historico, "qtd_solicitada_pdf"
+                            ]
+
+                            # Atualiza o texto da recomendação da unidade
+                            df_base_cat.loc[mask_sem_historico, "recomendacao_unidade"] = (
+                                "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
+                            )
+
+                            # Recalcula a quantidade autorizada (considerando o fator de embalagem e saldo da CAF)
+                            df_base_cat["qtd_autorizada_caf"] = df_base_cat.apply(
+                                lambda r: ajustar_qtd_por_fator_embalagem(
+                                    r["qtd_recomendada_envio"],
+                                    r["fator_embalagem"],
+                                    r["estoque_caf_total"],
+                                ),
+                                axis=1,
+                            ).astype(int)
+
+                            # Recalcula o status do atendimento CAF
+                            df_base_cat["status_atendimento_caf"] = df_base_cat.apply(
+                                classificar_atendimento_caf, axis=1
+                            )
+
+                            # 3. FILTRA APENAS OS ITENS DA REQUISIÇÃO E ORDENA
                             df_base_cat.drop(
                                 columns=["codigo_limpo"], inplace=True
                             )
