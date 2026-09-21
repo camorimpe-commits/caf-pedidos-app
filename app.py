@@ -982,19 +982,19 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                             if "PROGRAMA DE SAÚDE" in df_pdf.columns:
                                 cols_para_merge.append("PROGRAMA DE SAÚDE")
 
-                           df_base_cat = df_base_cat.merge(
-                                df_pdf[cols_para_merge],
-                                on="codigo_limpo",
-                                how="left",
-                                suffixes=("", "_pdf"),
-                            )
+                               df_base_cat = df_base_cat.merge(
+                                    df_pdf[cols_para_merge],
+                                    on="codigo_limpo",
+                                    how="left",
+                                    suffixes=("", "_pdf"),
+                                )
                             
                             # 1. TRATA PRIMEIRO OS DADOS VINDO DO PDF
-                            df_base_cat["qtd_solicitada_pdf"] = (
-                                df_base_cat["qtd_solicitada_pdf"]
-                                .fillna(0)
-                                .astype(int)
-                            )
+                                df_base_cat["qtd_solicitada_pdf"] = (
+                                    df_base_cat["qtd_solicitada_pdf"]
+                                    .fillna(0)
+                                    .astype(int)
+                                )
 
                             if "PROGRAMA DE SAÚDE_pdf" in df_base_cat.columns:
                                 df_base_cat["PROGRAMA DE SAÚDE"] = df_base_cat[
