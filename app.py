@@ -480,8 +480,13 @@ def calcular_recomendacao_e_qtd(row, DIAS_ALVO, LIMITE_EXCESSO_DIAS):
         return 0, "BLOQUEAR ENVIO - ESTOQUE ACIMA DO NECESSÁRIO"
     if cm == 0 and estoque > 0 and demanda == 0:
         return 0, "NÃO ENVIAR - ESTOQUE PARADO"
+    # AJUSTE AQUI: Pega a quantidade do PDF/Pedido caso a necessidade_bruta seja 0
     if cm == 0 and estoque == 0 and demanda == 0:
-        return 0, "NÃO ENVIAR - SEM CONSUMO HISTÓRICO"
+        qtd_solicitada = row.get("qtd_solicitada_pdf", necessidade_bruta)
+        qtd_atender = int(np.ceil(np.maximum(0, qtd_solicitada)))
+        return qtd_atender, "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"  # <--- SEU TEXTO AQUI    
+    # if cm == 0 and estoque == 0 and demanda == 0:
+    #     return 0, "NÃO ENVIAR - SEM CONSUMO HISTÓRICO"
 
     qtd_recomendada = int(np.ceil(np.maximum(0, necessidade_bruta)))
     if cm == 0 and estoque == 0 and demanda > 0:
