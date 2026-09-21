@@ -988,35 +988,35 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
                                 how="left",
                                 suffixes=("", "_pdf"),
                             )
-                            # -------------------------------------------------------------------
+                            
 # REGRA ESPECIAL: CM == 0 E ESTOQUE == 0
 # Força a recomendação a ser exatamente a quantidade solicitada no PDF (Coluna W)
 # -------------------------------------------------------------------
-mask_sem_historico = (df_base_cat["cm"] == 0) & (df_base_cat["estoque"] == 0)
+                            mask_sem_historico = (df_base_cat["cm"] == 0) & (df_base_cat["estoque"] == 0)
 
 # 1. Atualiza a quantidade recomendada com o valor solicitado no PDF
-df_base_cat.loc[mask_sem_historico, "qtd_recomendada_envio"] = df_base_cat.loc[
-    mask_sem_historico, "qtd_solicitada_pdf"
-]
+                            df_base_cat.loc[mask_sem_historico, "qtd_recomendada_envio"] = df_base_cat.loc[
+                                mask_sem_historico, "qtd_solicitada_pdf"
+                            ]
 
 # 2. Atualiza o texto da recomendação
-df_base_cat.loc[mask_sem_historico, "recomendacao_unidade"] = (
-    "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
-)
+                            df_base_cat.loc[mask_sem_historico, "recomendacao_unidade"] = (
+                                "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
+                            )
 
 # 3. Recalcula a quantidade autorizada e o status do atendimento CAF
-df_base_cat["qtd_autorizada_caf"] = df_base_cat.apply(
-    lambda r: ajustar_qtd_por_fator_embalagem(
-        r["qtd_recomendada_envio"],
-        r["fator_embalagem"],
-        r["estoque_caf_total"],
-    ),
-    axis=1,
-).astype(int)
-
-df_base_cat["status_atendimento_caf"] = df_base_cat.apply(
-    classificar_atendimento_caf, axis=1
-)
+                            df_base_cat["qtd_autorizada_caf"] = df_base_cat.apply(
+                                lambda r: ajustar_qtd_por_fator_embalagem(
+                                    r["qtd_recomendada_envio"],
+                                    r["fator_embalagem"],
+                                    r["estoque_caf_total"],
+                                ),
+                                axis=1,
+                            ).astype(int)
+                            
+                            df_base_cat["status_atendimento_caf"] = df_base_cat.apply(
+                                classificar_atendimento_caf, axis=1
+                            )
 # -------------------------------------------------------------------
                             df_base_cat["qtd_solicitada_pdf"] = (
                                 df_base_cat["qtd_solicitada_pdf"]
