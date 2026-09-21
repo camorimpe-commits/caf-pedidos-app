@@ -827,14 +827,23 @@ def processar_categoria(
     ).dt.strftime("%d/%m/%Y")
     df_base = df_base.drop(columns=["necessidade_bruta"], errors="ignore")
     # -------------------------------------------------------------------
-    # REORDENAÇÃO DE COLUNAS: consumo_medio_caf ANTES DE estoque_caf_total
+    # REORDENAÇÃO DE COLUNAS DA PLANILHA FINAL
     # -------------------------------------------------------------------
     colunas_finais = list(df_base.columns)
+
+    # 1. Troca 'estoque' para vir ANTES de 'cm'
+    if "estoque" in colunas_finais and "cm" in colunas_finais:
+        colunas_finais.remove("estoque")
+        idx_cm = colunas_finais.index("cm")
+        colunas_finais.insert(idx_cm, "estoque")
+
+    # 2. Troca 'consumo_medio_caf' para vir ANTES de 'estoque_caf_total'
     if "consumo_medio_caf" in colunas_finais and "estoque_caf_total" in colunas_finais:
         colunas_finais.remove("consumo_medio_caf")
-        idx_estoque = colunas_finais.index("estoque_caf_total")
-        colunas_finais.insert(idx_estoque, "consumo_medio_caf")
-        df_base = df_base[colunas_finais]
+        idx_estoque_caf = colunas_finais.index("estoque_caf_total")
+        colunas_finais.insert(idx_estoque_caf, "consumo_medio_caf")
+
+    df_base = df_base[colunas_finais]
 
     return df_base, df_lotes_fefo, df_estoque_caf_disponivel
 
