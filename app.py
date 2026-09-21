@@ -565,6 +565,7 @@ def classificar_atendimento_caf(row):
 
     return "ATENDER - ESTOQUE CAF DISPONÍVEL"
 
+#### PROCESSAR CATEGORIA ##############
 
 def processar_categoria(
     df_pedido,
@@ -683,6 +684,17 @@ def processar_categoria(
     df_estoque_caf_disponivel = df_estoque_caf_disponivel.sort_values(
         chaves_merge + ["validade_dt"]
     )
+    # -------------------------------------------------------------------
+    # GARANTE A LEITURA DO CONSUMO MÉDIO DO ESTOQUE CAF
+    # -------------------------------------------------------------------
+    col_cm_caf = "consumo_medio" if "consumo_medio" in df_estoque_caf_disponivel.columns else "cm"
+    if col_cm_caf in df_estoque_caf_disponivel.columns:
+        df_estoque_caf_disponivel["consumo_medio_caf"] = numero_br_para_float(
+            df_estoque_caf_disponivel[col_cm_caf]
+        )
+    else:
+        df_estoque_caf_disponivel["consumo_medio_caf"] = 0.0
+
     estoque_caf_resumo = df_estoque_caf_disponivel.groupby(
         chaves_merge, as_index=False
     ).agg(
@@ -691,6 +703,7 @@ def processar_categoria(
         validade_primeiro_vencer=("validade_dt", "first"),
         produto_caf=("produto", "first"),
         fator_embalagem=("fator_embalagem", "first"),
+        consumo_medio_caf=("consumo_medio_caf", "max"),  # <--- INCLUÍDO AQUI
     )
 
     df_base = df_base.merge(estoque_caf_resumo, on=chaves_merge, how="left")
@@ -703,6 +716,28 @@ def processar_categoria(
         .fillna(1)
         .clip(lower=1)
     )
+    # Trata valores vazios/nulos do consumo médio da CAF trazidos no merge
+    df_base["consumo_medio_caf"] = df_base["consumo_medio_caf"].fillna(0)
+    # estoque_caf_resumo = df_estoque_caf_disponivel.groupby(
+    #     chaves_merge, as_index=False
+    # ).agg(
+    #     estoque_caf_total=("saldo_lote_caf", "sum"),
+    #     lote_primeiro_vencer=("lote", "first"),
+    #     validade_primeiro_vencer=("validade_dt", "first"),
+    #     produto_caf=("produto", "first"),
+    #     fator_embalagem=("fator_embalagem", "first"),
+    # )
+
+    # df_base = df_base.merge(estoque_caf_resumo, on=chaves_merge, how="left")
+    # df_base["estoque_caf_total"] = df_base["estoque_caf_total"].fillna(0)
+    # df_base["lote_primeiro_vencer"] = df_base["lote_primeiro_vencer"].fillna(
+    #     "SEM LOTE DISPONÍVEL"
+    # )
+    # df_base["fator_embalagem"] = (
+    #     pd.to_numeric(df_base["fator_embalagem"], errors="coerce")
+    #     .fillna(1)
+    #     .clip(lower=1)
+    # )
 
     df_base["qtd_autorizada_caf"] = df_base.apply(
         lambda r: ajustar_qtd_por_fator_embalagem(
