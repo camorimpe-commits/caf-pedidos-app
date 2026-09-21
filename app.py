@@ -826,6 +826,15 @@ def processar_categoria(
         df_base["validade_primeiro_vencer"], errors="coerce"
     ).dt.strftime("%d/%m/%Y")
     df_base = df_base.drop(columns=["necessidade_bruta"], errors="ignore")
+    # -------------------------------------------------------------------
+    # REORDENAÇÃO DE COLUNAS: consumo_medio_caf ANTES DE estoque_caf_total
+    # -------------------------------------------------------------------
+    colunas_finais = list(df_base.columns)
+    if "consumo_medio_caf" in colunas_finais and "estoque_caf_total" in colunas_finais:
+        colunas_finais.remove("consumo_medio_caf")
+        idx_estoque = colunas_finais.index("estoque_caf_total")
+        colunas_finais.insert(idx_estoque, "consumo_medio_caf")
+        df_base = df_base[colunas_finais]
 
     return df_base, df_lotes_fefo, df_estoque_caf_disponivel
 
