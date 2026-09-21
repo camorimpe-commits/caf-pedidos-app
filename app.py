@@ -469,6 +469,37 @@ def encontrar_coluna_programa(df):
     return None
 
 
+# def calcular_recomendacao_e_qtd(row, DIAS_ALVO, LIMITE_EXCESSO_DIAS):
+#     cm = row["cm"]
+#     estoque = row["estoque"]
+#     demanda = row.get("demanda_nao_atendida", 0)
+#     cobertura_dias = row["cobertura_dias"]
+#     necessidade_bruta = row["necessidade_bruta"]
+
+#     if cobertura_dias > LIMITE_EXCESSO_DIAS:
+#         return 0, "BLOQUEAR ENVIO - ESTOQUE ACIMA DO NECESSÁRIO"
+#     if cm == 0 and estoque > 0 and demanda == 0:
+#         return 0, "NÃO ENVIAR - ESTOQUE PARADO"
+#     # AJUSTE AQUI: Pega a quantidade do PDF/Pedido caso a necessidade_bruta seja 0
+#     if cm == 0 and estoque == 0 and demanda == 0:
+#         qtd_solicitada = row.get("qtd_solicitada_pdf", necessidade_bruta)
+#         qtd_atender = int(np.ceil(np.maximum(0, qtd_solicitada)))
+#         return qtd_atender, "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"  # <--- SEU TEXTO AQUI    
+#     # if cm == 0 and estoque == 0 and demanda == 0:
+#     #     return 0, "NÃO ENVIAR - SEM CONSUMO HISTÓRICO"
+
+#     qtd_recomendada = int(np.ceil(np.maximum(0, necessidade_bruta)))
+#     if cm == 0 and estoque == 0 and demanda > 0:
+#         return qtd_recomendada, "ENVIAR - DEMANDA NÃO ATENDIDA"
+#     if qtd_recomendada <= 0:
+#         return 0, "NÃO ENVIAR - COBERTURA SUFICIENTE"
+#     if cobertura_dias < 15:
+#         return qtd_recomendada, "ENVIAR - PRIORIDADE ALTA"
+#     if cobertura_dias < DIAS_ALVO:
+#         return qtd_recomendada, f"ENVIAR COMPLEMENTO PARA {DIAS_ALVO} DIAS"
+
+#     return 0, "ANALISAR"
+
 def calcular_recomendacao_e_qtd(row, DIAS_ALVO, LIMITE_EXCESSO_DIAS):
     cm = row["cm"]
     estoque = row["estoque"]
@@ -480,13 +511,12 @@ def calcular_recomendacao_e_qtd(row, DIAS_ALVO, LIMITE_EXCESSO_DIAS):
         return 0, "BLOQUEAR ENVIO - ESTOQUE ACIMA DO NECESSÁRIO"
     if cm == 0 and estoque > 0 and demanda == 0:
         return 0, "NÃO ENVIAR - ESTOQUE PARADO"
-    # AJUSTE AQUI: Pega a quantidade do PDF/Pedido caso a necessidade_bruta seja 0
+    
+    # CORREÇÃO AQUI:
     if cm == 0 and estoque == 0 and demanda == 0:
-        qtd_solicitada = row.get("qtd_solicitada_pdf", necessidade_bruta)
-        qtd_atender = int(np.ceil(np.maximum(0, qtd_solicitada)))
-        return qtd_atender, "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"  # <--- SEU TEXTO AQUI    
-    # if cm == 0 and estoque == 0 and demanda == 0:
-    #     return 0, "NÃO ENVIAR - SEM CONSUMO HISTÓRICO"
+        # Define 1 (ou a quantidade do pedido que você queira forçar a consultar) 
+        # para que o sistema não zer e permita a verificação no estoque CAF
+        return 1, "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
 
     qtd_recomendada = int(np.ceil(np.maximum(0, necessidade_bruta)))
     if cm == 0 and estoque == 0 and demanda > 0:
@@ -499,7 +529,6 @@ def calcular_recomendacao_e_qtd(row, DIAS_ALVO, LIMITE_EXCESSO_DIAS):
         return qtd_recomendada, f"ENVIAR COMPLEMENTO PARA {DIAS_ALVO} DIAS"
 
     return 0, "ANALISAR"
-
 
 def ajustar_qtd_por_fator_embalagem(qtd, fator, estoque_disponivel):
     qtd = max(0, int(np.floor(float(qtd or 0))))
