@@ -837,11 +837,11 @@ def processar_categoria(
         idx_cm = colunas_finais.index("cm")
         colunas_finais.insert(idx_cm, "estoque")
 
-    # 2. Troca 'consumo_medio_caf' para vir ANTES de 'estoque_caf_total'
-    if "consumo_medio_caf" in colunas_finais and "estoque_caf_total" in colunas_finais:
-        colunas_finais.remove("consumo_medio_caf")
-        idx_estoque_caf = colunas_finais.index("estoque_caf_total")
-        colunas_finais.insert(idx_estoque_caf, "consumo_medio_caf")
+    # 2. Troca 'estoque_caf_total' para vir ANTES de 'consumo_medio_caf'
+    if "estoque_caf_total" in colunas_finais and "consumo_medio_caf" in colunas_finais:
+        colunas_finais.remove("estoque_caf_total")
+        idx_cm_caf = colunas_finais.index("consumo_medio_caf")
+        colunas_finais.insert(idx_cm_caf, "estoque_caf_total")
 
     df_base = df_base[colunas_finais]
 
