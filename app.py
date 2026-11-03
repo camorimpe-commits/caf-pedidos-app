@@ -10,6 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+from streamlit_gsheets import GSheetsConnection
 
 # ============================================================
 # CONFIGURAÇÕES DA PÁGINA
@@ -95,6 +96,7 @@ def check_password():
             st.session_state["logged_in_registro"] = dados_usuario["registro"]
             st.session_state["logged_in_id"] = identificador
             st.session_state.pop("login_senha", None)
+            
         else:
             st.session_state["password_correct"] = False
 
