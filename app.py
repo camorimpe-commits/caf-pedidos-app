@@ -52,7 +52,14 @@ clarity_code = """
     })();
 </script>
 """
-components.html(clarity_code, height=0, width=0)
+try:
+    # st.components.v1.html foi descontinuado; st.iframe é o substituto oficial
+    st.iframe(clarity_code.strip(), height=1)
+except Exception:
+    try:
+        components.html(clarity_code, height=0, width=0)
+    except Exception:
+        pass  # o rastreamento é opcional: nunca pode derrubar o app
 
 # ============================================================
 # ESTILO E DESIGN DE FUNDO
@@ -236,7 +243,7 @@ def check_password():
             st.button(
                 "Entrar",
                 on_click=password_entered,
-                use_container_width=True,
+                width="stretch",
                 type="primary",
             )
 
@@ -290,11 +297,61 @@ DIAS_MES = 30
 # ============================================================
 # EXTRAÇÃO DO PDF MANTENDO A ORDEM ORIGINAL
 # ============================================================
-def extrair_dados_pdf_multiplos(files_pdf):
+def diagnostico_pdf(files_pdf, max_linhas=12):
+    """Mostra o que o pdfplumber enxerga (texto + posição X de cada palavra).
+    Serve para calibrar as colunas quando a leitura do PDF retorna 0 itens."""
+    saida = []
+    for file_pdf in files_pdf:
+        try:
+            file_pdf.seek(0)
+            with pdfplumber.open(file_pdf) as pdf:
+                total_palavras = 0
+                amostra = []
+                for pagina in pdf.pages:
+                    words = pagina.extract_words()
+                    total_palavras += len(words)
+                    if words and not amostra:
+                        linhas = {}
+                        for w in words:
+                            linhas.setdefault(round(w["top"] / 3) * 3, []).append(w)
+                        for top in sorted(linhas)[:max_linhas]:
+                            ws = sorted(linhas[top], key=lambda x: x["x0"])
+                            amostra.append(
+                                " | ".join(f"{w['text']}@{int(w['x0'])}" for w in ws)
+                            )
+                saida.append(
+                    f"ARQUIVO: {file_pdf.name} — {len(pdf.pages)} página(s), "
+                    f"{total_palavras} palavra(s) com texto"
+                    + ("  ⚠️ SEM TEXTO (PDF escaneado/imagem?)" if total_palavras == 0 else "")
+                )
+                saida.extend(amostra)
+        except Exception as e:
+            saida.append(f"ARQUIVO: {getattr(file_pdf, 'name', '?')} — erro ao abrir: {e}")
+        finally:
+            try:
+                file_pdf.seek(0)
+            except Exception:
+                pass
+    return "\n".join(saida)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def extrair_pdfs_cacheado(arquivos, x_programa, x_qtd):
+    """Lê os PDFs uma vez por conteúdo: reprocessar os mesmos PDFs fica instantâneo."""
+    objs = []
+    for nome, dados in arquivos:
+        b = io.BytesIO(dados)
+        b.name = nome
+        objs.append(b)
+    return extrair_dados_pdf_multiplos(objs, x_programa, x_qtd)
+
+
+def extrair_dados_pdf_multiplos(files_pdf, x_programa=350, x_qtd=490):
     dados_processados = []
     ordem_global = 0
 
     for file_pdf in files_pdf:
+        file_pdf.seek(0)
         with pdfplumber.open(file_pdf) as pdf:
             for pagina in pdf.pages:
                 words = pagina.extract_words()
@@ -324,9 +381,9 @@ def extrair_dados_pdf_multiplos(files_pdf):
                     col_produto, col_programa, col_quantidade = [], [], []
                     for w in linha_words:
                         x = w["x0"]
-                        if x < 350:
+                        if x < x_programa:
                             col_produto.append(w["text"])
-                        elif 350 <= x < 490:
+                        elif x_programa <= x < x_qtd:
                             col_programa.append(w["text"])
                         else:
                             col_quantidade.append(w["text"])
@@ -501,15 +558,16 @@ def gerar_excel_completo(resultados_dict, df_fefo):
 @st.cache_data(show_spinner=False)
 def ler_arquivo_seguro(file_obj, filename):
     try:
-        if filename.endswith((".xls", ".xlsx")):
+        if filename.lower().endswith((".xls", ".xlsx")):
             return pd.read_excel(file_obj)
         else:
+            raw = file_obj.getvalue()
             try:
-                file_obj.seek(0)
-                return pd.read_csv(file_obj, sep=";", encoding="utf-8")
+                raw.decode("utf-8")
+                codificacao = "utf-8"
             except UnicodeDecodeError:
-                file_obj.seek(0)
-                return pd.read_csv(file_obj, sep=";", encoding="latin-1")
+                codificacao = "latin-1"
+            return pd.read_csv(io.BytesIO(raw), sep=";", encoding=codificacao)
     except Exception as e:
         st.error(f"Erro ao ler o arquivo {filename}: {e}")
         return None
@@ -554,6 +612,13 @@ def limpar_texto_chave(valor):
     valor = unicodedata.normalize("NFKD", valor)
     valor = valor.encode("ascii", "ignore").decode("utf-8")
     return re.sub(r"\s+", " ", valor)
+
+
+def _mapear_unicos(serie, func):
+    """Aplica func só aos valores únicos (o estoque tem poucos produtos e muitas linhas)."""
+    unicos = serie.drop_duplicates()
+    mapa = dict(zip(unicos, unicos.apply(func)))
+    return serie.map(mapa)
 
 
 def limpar_codigo_produto(valor):
@@ -760,9 +825,10 @@ def processar_categoria(
     df_base["tipo_produto_chave"] = df_base["tipo_produto"].apply(
         limpar_texto_chave
     )
-    df_estoque_caf_disponivel["tipo_produto_chave"] = (
-        df_estoque_caf_disponivel["tipo_produto"].apply(limpar_texto_chave)
-    )
+    if "tipo_produto_chave" not in df_estoque_caf_disponivel.columns:
+        df_estoque_caf_disponivel["tipo_produto_chave"] = _mapear_unicos(
+            df_estoque_caf_disponivel["tipo_produto"], limpar_texto_chave
+        )
 
     if (
         "codigo_produto" in df_base.columns
@@ -771,29 +837,29 @@ def processar_categoria(
         df_base["codigo_produto_chave"] = df_base["codigo_produto"].apply(
             limpar_codigo_produto
         )
-        df_estoque_caf_disponivel["codigo_produto_chave"] = (
-            df_estoque_caf_disponivel["codigo_produto"].apply(
-                limpar_codigo_produto
-            )
-        )
-
         mask_base = df_base["codigo_produto_chave"] == ""
         df_base.loc[mask_base, "codigo_produto_chave"] = df_base.loc[
             mask_base, "produto"
         ].apply(limpar_texto_chave)
-        mask_caf = df_estoque_caf_disponivel["codigo_produto_chave"] == ""
-        df_estoque_caf_disponivel.loc[
-            mask_caf, "codigo_produto_chave"
-        ] = df_estoque_caf_disponivel.loc[mask_caf, "produto"].apply(
-            limpar_texto_chave
-        )
+        if "codigo_produto_chave" not in df_estoque_caf_disponivel.columns:
+            df_estoque_caf_disponivel["codigo_produto_chave"] = _mapear_unicos(
+                df_estoque_caf_disponivel["codigo_produto"],
+                limpar_codigo_produto,
+            )
+            mask_caf = df_estoque_caf_disponivel["codigo_produto_chave"] == ""
+            df_estoque_caf_disponivel.loc[
+                mask_caf, "codigo_produto_chave"
+            ] = df_estoque_caf_disponivel.loc[mask_caf, "produto"].apply(
+                limpar_texto_chave
+            )
 
         chaves_merge = ["tipo_produto_chave", "codigo_produto_chave"]
     else:
         df_base["produto_chave"] = df_base["produto"].apply(limpar_texto_chave)
-        df_estoque_caf_disponivel["produto_chave"] = df_estoque_caf_disponivel[
-            "produto"
-        ].apply(limpar_texto_chave)
+        if "produto_chave" not in df_estoque_caf_disponivel.columns:
+            df_estoque_caf_disponivel["produto_chave"] = _mapear_unicos(
+                df_estoque_caf_disponivel["produto"], limpar_texto_chave
+            )
         chaves_merge = ["tipo_produto_chave", "produto_chave"]
 
     df_estoque_caf_disponivel = df_estoque_caf_disponivel.sort_values(
@@ -869,16 +935,18 @@ def processar_categoria(
     df_base["Pedido analisado por"] = usuario_analisador
 
     linhas_lotes_fefo = []
+    grupos_estoque = df_estoque_caf_disponivel.groupby(
+        chaves_merge, sort=False
+    ).indices
     for _, item in df_base.iterrows():
         qtd_restante = float(item["qtd_autorizada_caf"])
         if qtd_restante <= 0:
             continue
 
-        filtro = pd.Series(True, index=df_estoque_caf_disponivel.index)
-        for chave in chaves_merge:
-            filtro &= df_estoque_caf_disponivel[chave] == item[chave]
-
-        lotes_item = df_estoque_caf_disponivel[filtro].sort_values(
+        posicoes = grupos_estoque.get(tuple(item[c] for c in chaves_merge))
+        if posicoes is None:
+            continue
+        lotes_item = df_estoque_caf_disponivel.iloc[posicoes].sort_values(
             "validade_dt"
         )
         for idx_lote, lote in lotes_item.iterrows():
@@ -977,6 +1045,8 @@ st.markdown(
     "Carregue a posição do estoque, os pedidos e as requisições em PDF para processar as análises."
 )
 
+X_PROGRAMA_INI, X_QTD_INI = 350, 490  # posições (x) das colunas no PDF
+
 with st.sidebar:
     st.header("⚙️ Configurações")
     DIAS_ALVO = st.number_input(
@@ -988,6 +1058,14 @@ with st.sidebar:
     DIAS_MINIMOS_VALIDADE = st.number_input(
         "Validade Mínima (Dias)", min_value=0, max_value=180, value=0, step=15
     )
+    if str(st.session_state.get("logged_in_registro", "")).startswith("ADM"):
+        with st.expander("🔧 Calibração da leitura do PDF (ADM)"):
+            X_PROGRAMA_INI = st.number_input(
+                "Início da coluna Programa (x)", 0, 2000, 350, step=5
+            )
+            X_QTD_INI = st.number_input(
+                "Início da coluna Quantidade (x)", 0, 2000, 490, step=5
+            )
     st.markdown("---")
     st.markdown(
         f"**Usuário:** {st.session_state.get('logged_in_user', 'Desconhecido')}"
@@ -1030,7 +1108,7 @@ with col3:
         key="upload_pdf",
     )
 
-if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary"):
+if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
     tempo_inicio = time.time()
 
     if not file_estoque:
@@ -1038,231 +1116,332 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
     elif not files_pedidos:
         st.warning("⚠️ Faça o upload de pelo menos uma planilha de pedido.")
     else:
-        with st.spinner("Processando pedidos e dados FEFO..."):
-            hoje = pd.Timestamp.today().normalize()
-            usuario_analisador = st.session_state.get(
-                "logged_in_user", "Desconhecido"
-            )
-
-            df_pdf = (
-                extrair_dados_pdf_multiplos(files_requisicao_pdf)
-                if files_requisicao_pdf
-                else pd.DataFrame()
-            )
-            df_estoque_caf = ler_arquivo_seguro(
-                file_estoque, file_estoque.name
-            )
-
-            if df_estoque_caf is None:
-                st.stop()
-
-            df_estoque_caf = padronizar_colunas(df_estoque_caf)
-            coluna_saldo_lote = (
-                "quantidade"
-                if "quantidade" in df_estoque_caf.columns
-                else "quantidade_estoque_lote"
-            )
-            df_estoque_caf["saldo_lote_caf"] = numero_br_para_float(
-                df_estoque_caf[coluna_saldo_lote]
-            )
-            df_estoque_caf["validade_dt"] = pd.to_datetime(
-                df_estoque_caf.get("validade", pd.NaT),
-                dayfirst=True,
-                errors="coerce",
-            )
-            if "fator_embalagem" not in df_estoque_caf.columns:
-                df_estoque_caf["fator_embalagem"] = 1
-            df_estoque_caf["fator_embalagem"] = (
-                pd.to_numeric(
-                    df_estoque_caf["fator_embalagem"], errors="coerce"
+        try:
+            with st.spinner("Processando pedidos e dados FEFO..."):
+                hoje = pd.Timestamp.today().normalize()
+                usuario_analisador = st.session_state.get(
+                    "logged_in_user", "Desconhecido"
                 )
-                .fillna(1)
-                .clip(lower=1)
-            )
 
-            data_minima_validade = hoje + pd.Timedelta(
-                days=DIAS_MINIMOS_VALIDADE
-            )
-            df_estoque_caf_valido = df_estoque_caf[
-                (df_estoque_caf["saldo_lote_caf"] > 0)
-                & (df_estoque_caf["validade_dt"].notna())
-                & (df_estoque_caf["validade_dt"] >= data_minima_validade)
-            ].copy()
+                tempos = {}
+                _t = time.time()
+                df_pdf = (
+                    extrair_pdfs_cacheado(
+                        tuple((arq.name, arq.getvalue()) for arq in files_requisicao_pdf),
+                        X_PROGRAMA_INI,
+                        X_QTD_INI,
+                    )
+                    if files_requisicao_pdf
+                    else pd.DataFrame()
+                )
+                tempos["Leitura dos PDFs"] = time.time() - _t
 
-            pallets_para_excluir = [
-                2026,
-                9071,
-                9072,
-                9075,
-                1592,
-                1498,
-                4040,
-            ]
-            if "palete" in df_estoque_caf_valido.columns:
-                df_estoque_caf_valido = df_estoque_caf_valido[
-                    ~df_estoque_caf_valido["palete"]
-                    .astype(str)
-                    .isin([str(p) for p in pallets_para_excluir])
+                # TRAVA DE SEGURANÇA: PDF enviado mas nenhum item lido.
+                # Sem isso o sistema analisaria TODOS os itens da planilha,
+                # ignorando o que foi realmente requisitado.
+                if files_requisicao_pdf and df_pdf.empty:
+                    st.error(
+                        "❌ Nenhum item foi lido dos PDFs de requisição. "
+                        "O processamento foi interrompido para não gerar um relatório "
+                        "com itens que não foram solicitados."
+                    )
+                    with st.expander("🔍 Diagnóstico da leitura do PDF (envie isto ao suporte)"):
+                        st.code(diagnostico_pdf(files_requisicao_pdf))
+                    registrar_evento(
+                        "ERRO_PDF_VAZIO",
+                        identificador=st.session_state.get("logged_in_id", ""),
+                        nome=st.session_state.get("logged_in_user", ""),
+                        registro=st.session_state.get("logged_in_registro", ""),
+                        detalhes=f"{len(files_requisicao_pdf)} PDF(s) sem itens legíveis",
+                    )
+                    st.stop()
+                _t = time.time()
+                df_estoque_caf = ler_arquivo_seguro(
+                    file_estoque, file_estoque.name
+                )
+                tempos["Leitura do estoque CAF"] = time.time() - _t
+                _t = time.time()
+
+                if df_estoque_caf is None:
+                    st.stop()
+
+                df_estoque_caf = padronizar_colunas(df_estoque_caf)
+                coluna_saldo_lote = (
+                    "quantidade"
+                    if "quantidade" in df_estoque_caf.columns
+                    else "quantidade_estoque_lote"
+                )
+                df_estoque_caf["saldo_lote_caf"] = numero_br_para_float(
+                    df_estoque_caf[coluna_saldo_lote]
+                )
+                df_estoque_caf["validade_dt"] = pd.to_datetime(
+                    df_estoque_caf.get("validade", pd.NaT),
+                    dayfirst=True,
+                    errors="coerce",
+                )
+                if "fator_embalagem" not in df_estoque_caf.columns:
+                    df_estoque_caf["fator_embalagem"] = 1
+                df_estoque_caf["fator_embalagem"] = (
+                    pd.to_numeric(
+                        df_estoque_caf["fator_embalagem"], errors="coerce"
+                    )
+                    .fillna(1)
+                    .clip(lower=1)
+                )
+
+                data_minima_validade = hoje + pd.Timedelta(
+                    days=DIAS_MINIMOS_VALIDADE
+                )
+                df_estoque_caf_valido = df_estoque_caf[
+                    (df_estoque_caf["saldo_lote_caf"] > 0)
+                    & (df_estoque_caf["validade_dt"].notna())
+                    & (df_estoque_caf["validade_dt"] >= data_minima_validade)
                 ].copy()
 
-            df_estoque_caf_disponivel = df_estoque_caf_valido.copy()
-            resultados_categorias = {}
-            todas_lotes_fefo = []
-            arquivos_mapeados = {}
+                pallets_para_excluir = [
+                    2026,
+                    9071,
+                    9072,
+                    9075,
+                    1592,
+                    1498,
+                    4040,
+                ]
+                if "palete" in df_estoque_caf_valido.columns:
+                    df_estoque_caf_valido = df_estoque_caf_valido[
+                        ~df_estoque_caf_valido["palete"]
+                        .astype(str)
+                        .isin([str(p) for p in pallets_para_excluir])
+                    ].copy()
 
-            for file_pedido in files_pedidos:
-                nome = normalizar_texto(file_pedido.name)
-                for cat, keywords in CATEGORIAS_KEYWORDS.items():
-                    if any(kw in nome for kw in keywords):
-                        arquivos_mapeados[cat] = file_pedido
-                        break
+                df_estoque_caf_disponivel = df_estoque_caf_valido.copy()
+                tempos["Preparo do estoque"] = time.time() - _t
+                resultados_categorias = {}
+                todas_lotes_fefo = []
+                arquivos_mapeados = {}
 
-            for categoria in ORDEM_PROCESSAMENTO:
-                if categoria in arquivos_mapeados:
-                    file_pedido = arquivos_mapeados[categoria]
-                    df_pedido_bruto = ler_arquivo_seguro(
-                        file_pedido, file_pedido.name
-                    )
-
-                    if df_pedido_bruto is None:
-                        continue
-
-                    (
-                        df_base_cat,
-                        df_lotes_cat,
-                        df_estoque_caf_disponivel,
-                    ) = processar_categoria(
-                        df_pedido_bruto,
-                        df_estoque_caf_disponivel,
-                        hoje,
-                        DIAS_ALVO,
-                        LIMITE_EXCESSO_DIAS,
-                        usuario_analisador,
-                    )
-
-                    if df_base_cat is not None:
-                        if (
-                            not df_pdf.empty
-                            and "codigo_produto" in df_base_cat.columns
-                        ):
-                            df_base_cat["codigo_limpo"] = (
-                                df_base_cat["codigo_produto"]
-                                .astype(str)
-                                .str.strip()
-                            )
-                            df_pdf["codigo_limpo"] = (
-                                df_pdf["codigo_produto"].astype(str).str.strip()
-                            )
-
-                            cols_para_merge = [
-                                "codigo_limpo",
-                                "qtd_solicitada_pdf",
-                                "ordem_pdf",
-                            ]
-                            if "PROGRAMA DE SAÚDE" in df_pdf.columns:
-                                cols_para_merge.append("PROGRAMA DE SAÚDE")
-
-                            df_base_cat = df_base_cat.merge(
-                                df_pdf[cols_para_merge],
-                                on="codigo_limpo",
-                                how="left",
-                                suffixes=("", "_pdf"),
-                            )
-
-                            # 1. TRATA PRIMEIRO OS DADOS VINDO DO PDF
-                            df_base_cat["qtd_solicitada_pdf"] = (
-                                df_base_cat["qtd_solicitada_pdf"]
-                                .fillna(0)
-                                .astype(int)
-                            )
-
-                            if "PROGRAMA DE SAÚDE_pdf" in df_base_cat.columns:
-                                df_base_cat["PROGRAMA DE SAÚDE"] = df_base_cat[
-                                    "PROGRAMA DE SAÚDE_pdf"
-                                ].combine_first(
-                                    df_base_cat["PROGRAMA DE SAÚDE"]
+                nao_reconhecidos = []
+                for file_pedido in files_pedidos:
+                    nome = normalizar_texto(file_pedido.name)
+                    reconhecido = False
+                    for cat, keywords in CATEGORIAS_KEYWORDS.items():
+                        if any(kw in nome for kw in keywords):
+                            if cat in arquivos_mapeados:
+                                st.warning(
+                                    f"⚠️ Mais de uma planilha para '{cat}': "
+                                    f"'{arquivos_mapeados[cat].name}' foi substituída por "
+                                    f"'{file_pedido.name}'. Envie apenas uma por categoria."
                                 )
+                            arquivos_mapeados[cat] = file_pedido
+                            reconhecido = True
+                            break
+                    if not reconhecido:
+                        nao_reconhecidos.append(file_pedido.name)
+
+                if nao_reconhecidos:
+                    st.warning(
+                        "⚠️ Planilha(s) ignorada(s) por nome não reconhecido: "
+                        + ", ".join(nao_reconhecidos)
+                        + ". O nome deve conter 'saude mental', 'mmh' ou 'medicamento'."
+                    )
+                if not arquivos_mapeados:
+                    st.error(
+                        "❌ Nenhuma planilha de pedido foi reconhecida pelo nome do arquivo."
+                    )
+                    st.stop()
+
+                for categoria in ORDEM_PROCESSAMENTO:
+                    if categoria in arquivos_mapeados:
+                        file_pedido = arquivos_mapeados[categoria]
+                        df_pedido_bruto = ler_arquivo_seguro(
+                            file_pedido, file_pedido.name
+                        )
+
+                        if df_pedido_bruto is None:
+                            continue
+
+                        _t = time.time()
+                        (
+                            df_base_cat,
+                            df_lotes_cat,
+                            df_estoque_caf_disponivel,
+                        ) = processar_categoria(
+                            df_pedido_bruto,
+                            df_estoque_caf_disponivel,
+                            hoje,
+                            DIAS_ALVO,
+                            LIMITE_EXCESSO_DIAS,
+                            usuario_analisador,
+                        )
+                        tempos[f"Análise {categoria}"] = time.time() - _t
+
+                        if df_base_cat is not None:
+                            if (
+                                not df_pdf.empty
+                                and "codigo_produto" in df_base_cat.columns
+                            ):
+                                df_base_cat["codigo_limpo"] = (
+                                    df_base_cat["codigo_produto"]
+                                    .astype(str)
+                                    .str.strip()
+                                )
+                                df_pdf["codigo_limpo"] = (
+                                    df_pdf["codigo_produto"].astype(str).str.strip()
+                                )
+
+                                cols_para_merge = [
+                                    "codigo_limpo",
+                                    "qtd_solicitada_pdf",
+                                    "ordem_pdf",
+                                ]
+                                if "PROGRAMA DE SAÚDE" in df_pdf.columns:
+                                    cols_para_merge.append("PROGRAMA DE SAÚDE")
+
+                                df_base_cat = df_base_cat.merge(
+                                    df_pdf[cols_para_merge],
+                                    on="codigo_limpo",
+                                    how="left",
+                                    suffixes=("", "_pdf"),
+                                )
+
+                                # 1. TRATA PRIMEIRO OS DADOS VINDO DO PDF
+                                df_base_cat["qtd_solicitada_pdf"] = (
+                                    df_base_cat["qtd_solicitada_pdf"]
+                                    .fillna(0)
+                                    .astype(int)
+                                )
+
+                                if "PROGRAMA DE SAÚDE_pdf" in df_base_cat.columns:
+                                    df_base_cat["PROGRAMA DE SAÚDE"] = df_base_cat[
+                                        "PROGRAMA DE SAÚDE_pdf"
+                                    ].combine_first(
+                                        df_base_cat["PROGRAMA DE SAÚDE"]
+                                    )
+                                    df_base_cat.drop(
+                                        columns=["PROGRAMA DE SAÚDE_pdf"],
+                                        inplace=True,
+                                    )
+
+                                # 2. REGRA ESPECIAL: CM == 0 E ESTOQUE == 0
+                                mask_sem_historico = (df_base_cat["cm"] == 0) & (
+                                    df_base_cat["estoque"] == 0
+                                )
+
+                                # Atualiza a quantidade recomendada com a solicitada no PDF
+                                df_base_cat.loc[
+                                    mask_sem_historico, "qtd_recomendada_envio"
+                                ] = df_base_cat.loc[
+                                    mask_sem_historico, "qtd_solicitada_pdf"
+                                ]
+
+                                # Atualiza o texto da recomendação
+                                df_base_cat.loc[
+                                    mask_sem_historico, "recomendacao_unidade"
+                                ] = "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
+
+                                # Recalcula a quantidade autorizada e status da CAF
+                                df_base_cat["qtd_autorizada_caf"] = (
+                                    df_base_cat.apply(
+                                        lambda r: ajustar_qtd_por_fator_embalagem(
+                                            r["qtd_recomendada_envio"],
+                                            r["fator_embalagem"],
+                                            r["estoque_caf_total"],
+                                        ),
+                                        axis=1,
+                                    ).astype(int)
+                                )
+
+                                df_base_cat["status_atendimento_caf"] = (
+                                    df_base_cat.apply(
+                                        classificar_atendimento_caf, axis=1
+                                    )
+                                )
+
+                                # 3. FILTRA APENAS OS ITENS SOLICITADOS NO PDF
                                 df_base_cat.drop(
-                                    columns=["PROGRAMA DE SAÚDE_pdf"],
-                                    inplace=True,
+                                    columns=["codigo_limpo"], inplace=True
+                                )
+                                df_base_cat = df_base_cat[
+                                    df_base_cat["qtd_solicitada_pdf"] > 0
+                                ].copy()
+                                df_base_cat = df_base_cat.sort_values(
+                                    "ordem_pdf", na_position="last"
                                 )
 
-                            # 2. REGRA ESPECIAL: CM == 0 E ESTOQUE == 0
-                            mask_sem_historico = (df_base_cat["cm"] == 0) & (
-                                df_base_cat["estoque"] == 0
+                            resultados_categorias[categoria] = df_base_cat
+                            if not df_lotes_cat.empty:
+                                df_lotes_cat["categoria"] = categoria
+                                todas_lotes_fefo.append(df_lotes_cat)
+
+                tempo_execucao = time.time() - tempo_inicio
+
+                st.session_state["resultados_categorias"] = resultados_categorias
+                st.session_state["df_lotes_fefo_total"] = (
+                    pd.concat(todas_lotes_fefo, ignore_index=True)
+                    if todas_lotes_fefo
+                    else pd.DataFrame()
+                )
+                st.session_state["tempo_execucao"] = tempo_execucao
+                # None => sem PDF: a tela usa o total do consolidado
+                st.session_state["total_itens_pdf"] = (
+                    len(df_pdf) if not df_pdf.empty else None
+                )
+
+                # Itens da requisição (PDF) que não existem em nenhuma planilha
+                if not df_pdf.empty:
+                    cods_encontrados = set()
+                    for _df in resultados_categorias.values():
+                        if "codigo_produto" in _df.columns:
+                            cods_encontrados |= set(
+                                _df["codigo_produto"].astype(str).str.strip()
                             )
+                    _cods_pdf = df_pdf["codigo_produto"].astype(str).str.strip()
+                    st.session_state["itens_pdf_nao_encontrados"] = df_pdf.loc[
+                        ~_cods_pdf.isin(cods_encontrados),
+                        ["codigo_produto", "produto_pdf", "PROGRAMA DE SAÚDE", "qtd_solicitada_pdf"],
+                    ].reset_index(drop=True)
+                else:
+                    st.session_state["itens_pdf_nao_encontrados"] = pd.DataFrame()
 
-                            # Atualiza a quantidade recomendada com a solicitada no PDF
-                            df_base_cat.loc[
-                                mask_sem_historico, "qtd_recomendada_envio"
-                            ] = df_base_cat.loc[
-                                mask_sem_historico, "qtd_solicitada_pdf"
-                            ]
+                _t = time.time()
+                if resultados_categorias:
+                    st.session_state["excel_bytes"] = gerar_excel_completo(
+                        resultados_categorias,
+                        st.session_state["df_lotes_fefo_total"],
+                    ).getvalue()
+                else:
+                    st.session_state.pop("excel_bytes", None)
+                tempos["Geração do Excel"] = time.time() - _t
+                            # ↓↓↓ ADICIONAR ↓↓↓
+                _t = time.time()
+                registrar_evento(
+                    "PROCESSAMENTO",
+                    identificador=st.session_state.get("logged_in_id", ""),
+                    nome=st.session_state.get("logged_in_user", ""),
+                    registro=st.session_state.get("logged_in_registro", ""),
+                    detalhes=(
+                        f"{len(files_pedidos)} planilha(s) de pedido; "
+                        f"{len(files_requisicao_pdf or [])} PDF(s); "
+                        f"{tempo_execucao:.1f}s"
+                    ),
+                )
 
-                            # Atualiza o texto da recomendação
-                            df_base_cat.loc[
-                                mask_sem_historico, "recomendacao_unidade"
-                            ] = "ENVIAR - ATENDIMENTO POR ESTOQUE LOGÍSTICO"
-
-                            # Recalcula a quantidade autorizada e status da CAF
-                            df_base_cat["qtd_autorizada_caf"] = (
-                                df_base_cat.apply(
-                                    lambda r: ajustar_qtd_por_fator_embalagem(
-                                        r["qtd_recomendada_envio"],
-                                        r["fator_embalagem"],
-                                        r["estoque_caf_total"],
-                                    ),
-                                    axis=1,
-                                ).astype(int)
-                            )
-
-                            df_base_cat["status_atendimento_caf"] = (
-                                df_base_cat.apply(
-                                    classificar_atendimento_caf, axis=1
-                                )
-                            )
-
-                            # 3. FILTRA APENAS OS ITENS SOLICITADOS NO PDF
-                            df_base_cat.drop(
-                                columns=["codigo_limpo"], inplace=True
-                            )
-                            df_base_cat = df_base_cat[
-                                df_base_cat["qtd_solicitada_pdf"] > 0
-                            ].copy()
-                            df_base_cat = df_base_cat.sort_values(
-                                "ordem_pdf", na_position="last"
-                            )
-
-                        resultados_categorias[categoria] = df_base_cat
-                        if not df_lotes_cat.empty:
-                            df_lotes_cat["categoria"] = categoria
-                            todas_lotes_fefo.append(df_lotes_cat)
-
-            tempo_execucao = time.time() - tempo_inicio
-
-            st.session_state["resultados_categorias"] = resultados_categorias
-            st.session_state["df_lotes_fefo_total"] = (
-                pd.concat(todas_lotes_fefo, ignore_index=True)
-                if todas_lotes_fefo
-                else pd.DataFrame()
-            )
-            st.session_state["tempo_execucao"] = tempo_execucao
-            st.session_state["total_itens_pdf"] = len(df_pdf)
-                        # ↓↓↓ ADICIONAR ↓↓↓
+                tempos["Gravação do log (Google Sheets)"] = time.time() - _t
+                st.session_state["tempos_etapas"] = tempos
+                st.success("✅ Processamento concluído!")
+        except Exception as e:
             registrar_evento(
-                "PROCESSAMENTO",
+                "ERRO_PROCESSAMENTO",
                 identificador=st.session_state.get("logged_in_id", ""),
                 nome=st.session_state.get("logged_in_user", ""),
                 registro=st.session_state.get("logged_in_registro", ""),
-                detalhes=(
-                    f"{len(files_pedidos)} planilha(s) de pedido; "
-                    f"{len(files_requisicao_pdf or [])} PDF(s); "
-                    f"{tempo_execucao:.1f}s"
-                ),
+                detalhes=f"{type(e).__name__}: {str(e)[:200]}",
             )
-
-            st.success("✅ Processamento concluído!")
-            st.success("✅ Processamento concluído!")
+            st.error(
+                "❌ Ocorreu um erro ao processar os arquivos. Confira se as planilhas "
+                "e o estoque estão no formato padrão e tente novamente. "
+                f"Detalhe técnico: {type(e).__name__}: {e}"
+            )
 
 # ============================================================
 # MEDIÇÃO DE EFICIÊNCIA, EXPORTAÇÃO EXCEL E PDF SEPARADO
@@ -1277,14 +1456,20 @@ if "resultados_categorias" in st.session_state and st.session_state[
     tempo_exec = st.session_state.get("tempo_execucao", 0.0)
 
     df_consolidado = pd.concat(resultados.values(), ignore_index=True)
+    if df_consolidado.empty:
+        st.warning(
+            "⚠️ Nenhum item das planilhas coincide com os itens dos PDFs de requisição. "
+            "Verifique se os PDFs e as planilhas são do mesmo pedido."
+        )
+        st.stop()
     if "ordem_pdf" in df_consolidado.columns:
         df_consolidado = df_consolidado.sort_values(
             "ordem_pdf", na_position="last"
         )
 
     # Contagem total considerando PDF ou consolidado
-    total_itens_analisados = st.session_state.get(
-        "total_itens_pdf", len(df_consolidado)
+    total_itens_analisados = (
+        st.session_state.get("total_itens_pdf") or len(df_consolidado)
     )
 
     st.markdown("---")
@@ -1297,14 +1482,28 @@ if "resultados_categorias" in st.session_state and st.session_state[
     with m_col3:
         qtd_atendida = len(
             df_consolidado[
-                df_consolidado["status_atendimento_caf"].str.startswith(
-                    "ATENDER"
-                )
+                df_consolidado["status_atendimento_caf"]
+                .astype(str)
+                .str.startswith("ATENDER")
             ]
         )
         st.metric("Itens Atendidos", qtd_atendida)
     with m_col4:
         st.metric("Categorias Processadas", len(resultados))
+
+    tempos_etapas = st.session_state.get("tempos_etapas", {})
+    if tempos_etapas:
+        st.caption(
+            "⏱️ Tempo por etapa: "
+            + " | ".join(f"{k}: {v:.1f}s" for k, v in tempos_etapas.items())
+        )
+    nao_enc = st.session_state.get("itens_pdf_nao_encontrados")
+    if nao_enc is not None and not nao_enc.empty:
+        st.warning(
+            f"⚠️ {len(nao_enc)} item(ns) da requisição em PDF NÃO foram encontrados "
+            "em nenhuma planilha de pedido e ficaram FORA da análise:"
+        )
+        st.dataframe(nao_enc, width="stretch")
 
     st.markdown("---")
     st.subheader("📊 Visualização por Categoria")
@@ -1314,10 +1513,10 @@ if "resultados_categorias" in st.session_state and st.session_state[
         with abas[i]:
             if "ordem_pdf" in df_cat.columns:
                 df_cat = df_cat.sort_values("ordem_pdf", na_position="last")
-            st.dataframe(df_cat, use_container_width=True)
+            st.dataframe(df_cat, width="stretch")
 
     with abas[-1]:
-        st.dataframe(df_consolidado, use_container_width=True)
+        st.dataframe(df_consolidado, width="stretch")
 
     st.markdown("---")
     st.subheader("📥 Exportação de Resultados")
@@ -1326,13 +1525,17 @@ if "resultados_categorias" in st.session_state and st.session_state[
 
     with exp_col1:
         st.markdown("**1. Planilha Completa em Excel**")
-        excel_bytes = gerar_excel_completo(resultados, df_lotes_fefo_total)
+        excel_bytes = st.session_state.get("excel_bytes")
+        if excel_bytes is None:
+            excel_bytes = gerar_excel_completo(
+                resultados, df_lotes_fefo_total
+            ).getvalue()
         st.download_button(
             label="📊 Baixar Relatório Completo (Excel)",
             data=excel_bytes,
             file_name="Analise_Pedidos_CAF_Completo.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+            width="stretch",
         )
 
     with exp_col2:
@@ -1370,8 +1573,12 @@ if "resultados_categorias" in st.session_state and st.session_state[
         st.download_button(
             label=f"📄 Baixar PDF ({nome_cat_titulo})",
             data=pdf_bytes,
-            file_name=f"Recomendacao_{nome_cat_titulo}_{unidade_nome}.pdf",
+            file_name=(
+                "Recomendacao_"
+                + re.sub(r"[^A-Za-z0-9_-]+", "_", f"{nome_cat_titulo}_{unidade_nome}")
+                + ".pdf"
+            ),
             mime="application/pdf",
-            use_container_width=True,
+            width="stretch",
             type="primary",
         )
