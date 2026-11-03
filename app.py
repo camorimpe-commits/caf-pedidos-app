@@ -11,7 +11,9 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
-
+from datetime import datetime, timedelta, timezone
+import gspread
+from google.oauth2.service_account import Credentials
 
 # ============================================================
 # CONFIGURAÇÕES DA PÁGINA
@@ -93,6 +95,43 @@ USUARIOS = {
     "180681": {"nome": "Cristiano Amorim", "registro": "ADM: 180681"},
 }
 
+# ============================================================
+# REGISTRO DE ACESSOS NO GOOGLE SHEETS
+# ============================================================
+FUSO_BRASIL = timezone(timedelta(hours=-3))
+ESCOPOS_GOOGLE = ["https://www.googleapis.com/auth/spreadsheets"]
+
+
+@st.cache_resource(show_spinner=False)
+def _conectar_aba_acessos():
+    credenciais = Credentials.from_service_account_info(
+        dict(st.secrets["gcp_service_account"]), scopes=ESCOPOS_GOOGLE
+    )
+    cliente = gspread.authorize(credenciais)
+    planilha = cliente.open_by_key(st.secrets["planilha_acessos"]["id"])
+    return planilha.worksheet("acessos")
+
+
+def registrar_evento(evento, identificador="", nome="", registro="", detalhes=""):
+    """Grava uma linha na planilha. Nunca derruba o app se der erro."""
+    try:
+        aba = _conectar_aba_acessos()
+        aba.append_row(
+            [
+                datetime.now(FUSO_BRASIL).strftime("%Y-%m-%d %H:%M:%S"),
+                str(identificador)[:30],
+                nome,
+                registro,
+                evento,
+                detalhes,
+            ],
+            value_input_option="RAW",
+        )
+        return True
+    except Exception as e:
+        _conectar_aba_acessos.clear()  # força reconectar na próxima tentativa
+        print(f"[registrar_evento] Falha ao gravar no Google Sheets: {e}")
+        return False
 
 def check_password():
     try:
