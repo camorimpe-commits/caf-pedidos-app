@@ -6,4 +6,5 @@ reportlab
 openpyxl
 xlrd
 XlsxWriter
-
+gspread
+google-auth
