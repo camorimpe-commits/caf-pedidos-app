@@ -6,5 +6,4 @@ reportlab
 openpyxl
 xlrd
 XlsxWriter
-st-files-connection
-streamlit-gsheets
+
