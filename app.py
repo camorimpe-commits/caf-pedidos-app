@@ -95,8 +95,7 @@ def check_password():
             st.session_state["logged_in_user"] = dados_usuario["nome"]
             st.session_state["logged_in_registro"] = dados_usuario["registro"]
             st.session_state["logged_in_id"] = identificador
-            st.session_state.pop("login_senha", None)
-            
+            st.session_state.pop("login_senha", None)            
         else:
             st.session_state["password_correct"] = False
 
