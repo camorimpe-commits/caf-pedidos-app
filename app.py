@@ -145,13 +145,44 @@ def check_password():
         )
         return False
 
+    # def password_entered():
+    #     identificador = st.session_state.get("login_usuario", "").strip()
+    #     senha = st.session_state.get("login_senha", "")
+
+    #     if identificador not in USUARIOS:
+    #         st.session_state["password_correct"] = False
+    #         return
+
+    #     try:
+    #         senha_correta = str(senhas[identificador])
+    #     except Exception:
+    #         st.session_state["password_correct"] = False
+    #         return
+
+    #     if senha == senha_correta:
+    #         dados_usuario = USUARIOS[identificador]
+    #         st.session_state["password_correct"] = True
+    #         st.session_state["logged_in_user"] = dados_usuario["nome"]
+    #         st.session_state["logged_in_registro"] = dados_usuario["registro"]
+    #         st.session_state["logged_in_id"] = identificador
+    #         st.session_state.pop("login_senha", None)            
+    #     else:
+    #         st.session_state["password_correct"] = False
     def password_entered():
         identificador = st.session_state.get("login_usuario", "").strip()
         senha = st.session_state.get("login_senha", "")
 
         if identificador not in USUARIOS:
             st.session_state["password_correct"] = False
+            if identificador and senha:
+                registrar_evento(
+                    "LOGIN_FALHA",
+                    identificador=identificador,
+                    detalhes="CRF/ADM não cadastrado",
+                )
             return
+
+        dados_usuario = USUARIOS[identificador]
 
         try:
             senha_correta = str(senhas[identificador])
@@ -160,15 +191,28 @@ def check_password():
             return
 
         if senha == senha_correta:
-            dados_usuario = USUARIOS[identificador]
             st.session_state["password_correct"] = True
             st.session_state["logged_in_user"] = dados_usuario["nome"]
             st.session_state["logged_in_registro"] = dados_usuario["registro"]
             st.session_state["logged_in_id"] = identificador
-            st.session_state.pop("login_senha", None)            
+            st.session_state.pop("login_senha", None)
+            registrar_evento(
+                "LOGIN_OK",
+                identificador=identificador,
+                nome=dados_usuario["nome"],
+                registro=dados_usuario["registro"],
+            )
         else:
             st.session_state["password_correct"] = False
-
+            if senha:  # evita registrar tentativa com senha vazia
+                registrar_evento(
+                    "LOGIN_FALHA",
+                    identificador=identificador,
+                    nome=dados_usuario["nome"],
+                    registro=dados_usuario["registro"],
+                    detalhes="Senha incorreta",
+                )
+                
     if not st.session_state.get("password_correct", False):
         st.markdown("<br><br>", unsafe_allow_html=True)
         st.markdown(
@@ -952,6 +996,12 @@ with st.sidebar:
         f"**Registro:** {st.session_state.get('logged_in_registro', '-')}"
     )
     if st.button("Sair"):
+        registrar_evento(                                    #registro novo em 03/11/2026
+            "LOGOUT",
+            identificador=st.session_state.get("logged_in_id", ""),
+            nome=st.session_state.get("logged_in_user", ""),
+            registro=st.session_state.get("logged_in_registro", ""),
+        )
         st.session_state.clear()
         st.rerun()
 
@@ -1198,7 +1248,20 @@ if st.button("🚀 Processar Pedidos", use_container_width=True, type="primary")
             )
             st.session_state["tempo_execucao"] = tempo_execucao
             st.session_state["total_itens_pdf"] = len(df_pdf)
+                        # ↓↓↓ ADICIONAR ↓↓↓
+            registrar_evento(
+                "PROCESSAMENTO",
+                identificador=st.session_state.get("logged_in_id", ""),
+                nome=st.session_state.get("logged_in_user", ""),
+                registro=st.session_state.get("logged_in_registro", ""),
+                detalhes=(
+                    f"{len(files_pedidos)} planilha(s) de pedido; "
+                    f"{len(files_requisicao_pdf or [])} PDF(s); "
+                    f"{tempo_execucao:.1f}s"
+                ),
+            )
 
+            st.success("✅ Processamento concluído!")
             st.success("✅ Processamento concluído!")
 
 # ============================================================
