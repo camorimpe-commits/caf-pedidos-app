@@ -21,13 +21,33 @@ st.set_page_config(
     page_icon="📦",
     layout="wide",
 )
+# clarity_code = """
+# <script type="text/javascript">
+#     (function(c,l,a,r,i,t,y){
+#         c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+#         t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+#         y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+#     })(window, document, "clarity", "script", "z7vq07vcxv");
+# </script>
+# """
+# components.html(clarity_code, height=0, width=0)
+
+# ============================================================
+# RASTREAMENTO - MICROSOFT CLARITY
+# ============================================================
 clarity_code = """
-<script type="text/javascript">
-    (function(c,l,a,r,i,t,y){
-        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-    })(window, document, "clarity", "script", "z7vq07vcxv");
+<script>
+    (function() {
+        var parentDoc = window.parent.document;
+        if (!parentDoc.getElementById('clarity-script')) {
+            var script = parentDoc.createElement('script');
+            script.id = 'clarity-script';
+            script.type = 'text/javascript';
+            script.async = true;
+            script.src = "https://www.clarity.ms/tag/z7vq07vcxv";
+            parentDoc.head.appendChild(script);
+        }
+    })();
 </script>
 """
 components.html(clarity_code, height=0, width=0)
