@@ -10,7 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
-from streamlit_gsheets import GSheetsConnection
+
 
 # ============================================================
 # CONFIGURAÇÕES DA PÁGINA
