@@ -637,7 +637,7 @@ def extrair_pdfs_cacheado(arquivos, x_programa, x_qtd):
 
 
 # ============================================================
-# GERADOR DE PDF DA RECOMENDAÇÃO
+#  DE PDF DA RECOMENDAÇÃO
 # ============================================================
 def _int_seguro(valor):
     try:
@@ -1298,37 +1298,132 @@ def processar_categoria(
     )
 
     # ---------------- ORDEM DAS COLUNAS ----------------
-    colunas_finais = list(df_base.columns)
-    if "estoque" in colunas_finais and "cm" in colunas_finais:  # estoque antes de cm
-        colunas_finais.remove("estoque")
-        colunas_finais.insert(colunas_finais.index("cm"), "estoque")
-    if "estoque_caf_total" in colunas_finais and "consumo_medio_caf" in colunas_finais:
-        colunas_finais.remove("estoque_caf_total")  # estoque CAF antes do consumo CAF
-        colunas_finais.insert(colunas_finais.index("consumo_medio_caf"), "estoque_caf_total")
+#     colunas_finais = list(df_base.columns)
+#     if "estoque" in colunas_finais and "cm" in colunas_finais:  # estoque antes de cm
+#         colunas_finais.remove("estoque")
+#         colunas_finais.insert(colunas_finais.index("cm"), "estoque")
+#     if "estoque_caf_total" in colunas_finais and "consumo_medio_caf" in colunas_finais:
+#         colunas_finais.remove("estoque_caf_total")  # estoque CAF antes do consumo CAF
+#         colunas_finais.insert(colunas_finais.index("consumo_medio_caf"), "estoque_caf_total")
 
-    return df_base[colunas_finais], df_lotes_fefo, df_estoque_caf_disponivel
-
-
-def nome_unidade_exibicao(df):
-    if "unidade" not in df.columns or df["unidade"].dropna().empty:
-        return "Unidade Geral"
-    valores = [str(v) for v in df["unidade"].dropna().unique()]
-    if len(valores) == 1:
-        return valores[0]
-    return " / ".join(valores[:3]) + (" ..." if len(valores) > 3 else "")
+#     return df_base[colunas_finais], df_lotes_fefo, df_estoque_caf_disponivel
 
 
-def assinatura_entradas(estoque, pedidos, pdfs, params):
-    def _a(f):
-        return (f.name, getattr(f, "size", 0))
+# def nome_unidade_exibicao(df):
+#     if "unidade" not in df.columns or df["unidade"].dropna().empty:
+#         return "Unidade Geral"
+#     valores = [str(v) for v in df["unidade"].dropna().unique()]
+#     if len(valores) == 1:
+#         return valores[0]
+#     return " / ".join(valores[:3]) + (" ..." if len(valores) > 3 else "")
 
-    return (
-        _a(estoque) if estoque else None,
-        tuple(sorted(_a(f) for f in (pedidos or []))),
-        tuple(sorted(_a(f) for f in (pdfs or []))),
-        params,
-    )
 
+# def assinatura_entradas(estoque, pedidos, pdfs, params):
+#     def _a(f):
+#         return (f.name, getattr(f, "size", 0))
+
+#     return (
+#         _a(estoque) if estoque else None,
+#         tuple(sorted(_a(f) for f in (pedidos or []))),
+#         tuple(sorted(_a(f) for f in (pdfs or []))),
+#         params,
+#     )
+# ============================================================
+# ORDEM PADRONIZADA DE COLUNAS PARA EXPORTAÇÃO EXCEL = ajustado em 04/11/2026 as 10:00 hs.
+# ============================================================
+COLUNAS_EXCEL_ORDEM = [
+    "unidade",
+    "tipo_produto",
+    "codigo_produto",
+    "produto",
+    "estoque",
+    "cm",
+    "demanda_nao_atendida",
+    "PROGRAMA DE SAÚDE",
+    "estoque_alvo",
+    "cobertura_dias",
+    "qtd_recomendada_envio",
+    "recomendacao_unidade",
+    "tipo_produto_chave",
+    "codigo_produto_chave",
+    "lote_primeiro_vencer",
+    "validade_primeiro_vencer",
+    "produto_caf",
+    "fator_embalagem",
+    "estoque_caf_total",
+    "consumo_medio_caf",
+    "qtd_autorizada_caf",
+    "status_atendimento_caf",
+    "Pedido analisado por",
+    "qtd_solicitada_pdf",
+    "ordem_pdf",
+]
+
+COLUNAS_FEFO_ORDEM = [
+    "unidade_solicitante",
+    "tipo_produto",
+    "codigo_produto",
+    "produto",
+    "PROGRAMA DE SAÚDE",
+    "lote",
+    "validade",
+    "dias_para_vencer",
+    "saldo_lote_caf",
+    "fator_embalagem",
+    "qtd_separar_lote",
+    "qtd_recomendada_envio",
+    "qtd_autorizada_caf",
+    "Pedido analisado por",
+    "categoria",
+]
+
+
+def _reordenar_colunas(df, ordem_alvo):
+    """Garante a ordenação exata das colunas sem perder campos extras."""
+    cols_presentes = [c for c in ordem_alvo if c in df.columns]
+    cols_restantes = [c for c in df.columns if c not in cols_presentes]
+    return df[cols_presentes + cols_restantes]
+
+
+# ============================================================
+# GERADOR DE EXCEL MULTI-ABAS = ajustado em 04/11/2026 as 10:00 hs.
+# ============================================================
+def _formatar_aba(writer, nome_aba, df):
+    ws = writer.sheets[nome_aba]
+    ws.freeze_panes(1, 0)
+    for i, col in enumerate(df.columns):
+        maior = 0
+        if len(df):
+            maior = int(df[col].astype(str).str.len().max() or 0)
+        ws.set_column(i, i, min(50, max(len(str(col)), maior) + 2))
+
+
+def gerar_excel_completo(resultados_dict, df_fefo):
+    output = io.BytesIO()
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"strings_to_formulas": False}},
+    ) as writer:
+        for cat, df_cat in resultados_dict.items():
+            if "ordem_pdf" in df_cat.columns:
+                df_cat = df_cat.sort_values("ordem_pdf", na_position="last")
+
+            # Aplica a ordenação das 25 colunas
+            df_cat = _reordenar_colunas(df_cat, COLUNAS_EXCEL_ORDEM)
+
+            nome_aba = cat[:31]
+            df_cat.to_excel(writer, sheet_name=nome_aba, index=False)
+            _formatar_aba(writer, nome_aba, df_cat)
+
+        if df_fefo is not None and not df_fefo.empty:
+            # Aplica a ordenação das colunas da aba FEFO
+            df_fefo_ord = _reordenar_colunas(df_fefo, COLUNAS_FEFO_ORDEM)
+            df_fefo_ord.to_excel(writer, sheet_name="Separacao_FEFO", index=False)
+            _formatar_aba(writer, "Separacao_FEFO", df_fefo_ord)
+
+    output.seek(0)
+    return output
 
 # ============================================================
 # INTERFACE PRINCIPAL
