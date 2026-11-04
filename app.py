@@ -1502,8 +1502,16 @@ with col3:
 params_atuais = (
     DIAS_ALVO, LIMITE_EXCESSO_DIAS, DIAS_MINIMOS_VALIDADE, X_PROGRAMA_INI, X_QTD_INI
 )
-assinatura_atual = assinatura_entradas(
-    file_estoque, files_pedidos, files_requisicao_pdf, params_atuais
+# assinatura_atual = assinatura_entradas(
+#     file_estoque, files_pedidos, files_requisicao_pdf, params_atuais
+# )
+# Em vez de chamar a função assinatura_entradas(...):
+# Defina a assinatura_atual diretamente usando as variáveis de entrada já existentes:
+assinatura_atual = (
+    tuple(f.name for f in files_pdf) if files_pdf else (),
+    file_estoque.name if file_estoque else "",
+    x_programa,
+    x_qtd,
 )
 
 if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
