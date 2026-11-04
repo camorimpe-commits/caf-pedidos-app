@@ -1806,13 +1806,13 @@ if "resultados_categorias" in st.session_state:
             + " | ".join(f"{k}: {v:.1f}s" for k, v in tempos_etapas.items())
         )
 
-    nao_enc = st.session_state.get("itens_pdf_nao_encontrados")
-    if nao_enc is not None and not nao_enc.empty:
-        st.warning(
-            f"⚠️ {len(nao_enc)} item(ns) da requisição em PDF NÃO foram encontrados "
-            "em nenhuma planilha de pedido e ficaram FORA da análise:"
-        )
-        st.dataframe(nao_enc, width="stretch")
+    # nao_enc = st.session_state.get("itens_pdf_nao_encontrados")
+    # if nao_enc is not None and not nao_enc.empty:
+    #     st.warning(
+    #         f"⚠️ {len(nao_enc)} item(ns) da requisição em PDF NÃO foram encontrados "
+    #         "em nenhuma planilha de pedido e ficaram FORA da análise:"
+    #     )
+    #     st.dataframe(nao_enc, width="stretch")
 
     problemas_pdf = st.session_state.get("itens_pdf_problemas")
     if problemas_pdf is not None and not problemas_pdf.empty:
