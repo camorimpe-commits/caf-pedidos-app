@@ -316,7 +316,9 @@ def password_entered():
 
 def check_password():
     try:
-        st.secrets["usuarios"]
+        _senhas_cadastradas = st.secrets["usuarios"]  # atribuição: NUNCA deixar solta (o Streamlit exibiria na tela)
+        if not _senhas_cadastradas:
+            raise KeyError("usuarios")
     except Exception:
         st.error(
             "⚠️ As senhas individuais não foram configuradas no Streamlit Secrets."
