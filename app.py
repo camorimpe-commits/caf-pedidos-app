@@ -1492,13 +1492,13 @@ def processar_categoria(
 #     return df_base[colunas_finais], df_lotes_fefo, df_estoque_caf_disponivel
 
 
-# def nome_unidade_exibicao(df):
-#     if "unidade" not in df.columns or df["unidade"].dropna().empty:
-#         return "Unidade Geral"
-#     valores = [str(v) for v in df["unidade"].dropna().unique()]
-#     if len(valores) == 1:
-#         return valores[0]
-#     return " / ".join(valores[:3]) + (" ..." if len(valores) > 3 else "")
+def nome_unidade_exibicao(df):
+    if "unidade" not in df.columns or df["unidade"].dropna().empty:
+        return "Unidade Geral"
+    valores = [str(v) for v in df["unidade"].dropna().unique()]
+    if len(valores) == 1:
+        return valores[0]
+    return " / ".join(valores[:3]) + (" ..." if len(valores) > 3 else "")
 
 
 # def assinatura_entradas(estoque, pedidos, pdfs, params):
