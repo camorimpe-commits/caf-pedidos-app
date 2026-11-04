@@ -1052,6 +1052,180 @@ def aplicar_requisicao_pdf(df_base, df_pdf):
 #### PROCESSAR CATEGORIA ##############
 
 
+# def processar_categoria(
+#     df_pedido,
+#     df_estoque_caf_disponivel,
+#     hoje,
+#     DIAS_ALVO,
+#     LIMITE_EXCESSO_DIAS,
+#     usuario_analisador,
+#     df_pdf=None,
+# ):
+#     df = padronizar_colunas(df_pedido)
+#     colunas_pedido = ["unidade", "tipo_produto", "produto", "cm", "estoque"]
+#     faltantes = [col for col in colunas_pedido if col not in df.columns]
+
+#     if faltantes:
+#         st.error(f"A planilha está sem as colunas obrigatórias: {faltantes}")
+#         return None, None, df_estoque_caf_disponivel
+
+#     usar_pdf = df_pdf is not None and not df_pdf.empty
+#     if usar_pdf and "codigo_produto" not in df.columns:
+#         st.error(
+#             "A planilha de pedido não tem a coluna 'codigo_produto', necessária para "
+#             "cruzar com a requisição em PDF. Categoria não processada."
+#         )
+#         return None, None, df_estoque_caf_disponivel
+
+#     if "demanda_nao_atendida" not in df.columns:
+#         df["demanda_nao_atendida"] = 0
+
+#     coluna_programa = encontrar_coluna_programa(df)
+#     df["PROGRAMA DE SAÚDE"] = (
+#         df[coluna_programa]
+#         .fillna("")
+#         .astype(str)
+#         .str.strip()
+#         .replace("", "Não informado")
+#         if coluna_programa
+#         else "Não informado"
+#     )
+
+#     df["cm"] = numero_br_para_float(df["cm"])
+#     df["estoque"] = numero_br_para_float(df["estoque"])
+#     df["demanda_nao_atendida"] = numero_br_para_float(df["demanda_nao_atendida"])
+
+#     chaves_agrupamento = ["unidade", "tipo_produto", "produto"]
+#     if "codigo_produto" in df.columns:
+#         chaves_agrupamento = ["unidade", "tipo_produto", "codigo_produto", "produto"]
+
+#     df_base = df.groupby(chaves_agrupamento, as_index=False, dropna=False).agg(
+#         cm=("cm", "max"),
+#         estoque=("estoque", "sum"),
+#         demanda_nao_atendida=("demanda_nao_atendida", "sum"),
+#         **{"PROGRAMA DE SAÚDE": ("PROGRAMA DE SAÚDE", "first")},
+#     )
+
+#     if df_base.empty:
+#         st.warning("A planilha de pedido não tem linhas para analisar.")
+#         return None, None, df_estoque_caf_disponivel
+
+#     fator_alvo = DIAS_ALVO / DIAS_MES
+#     df_base["estoque_alvo"] = df_base["cm"] * fator_alvo
+#     df_base["necessidade_bruta"] = (
+#         df_base["estoque_alvo"] + df_base["demanda_nao_atendida"] - df_base["estoque"]
+#     )
+#     df_base["cobertura_dias"] = np.where(
+#         df_base["cm"] > 0, (df_base["estoque"] / df_base["cm"]) * DIAS_MES, 0
+#     )
+
+#     df_base[["qtd_recomendada_envio", "recomendacao_unidade"]] = df_base.apply(
+#         lambda r: calcular_recomendacao_e_qtd(r, DIAS_ALVO, LIMITE_EXCESSO_DIAS),
+#         axis=1,
+#         result_type="expand",
+#     )
+
+#     # Requisição em PDF: só os itens solicitados seguem para a CAF/FEFO
+#     if usar_pdf:
+#         df_base = aplicar_requisicao_pdf(df_base, df_pdf)
+#         if df_base.empty:
+#             return df_base, pd.DataFrame(), df_estoque_caf_disponivel
+
+#     df_base["tipo_produto_chave"] = df_base["tipo_produto"].apply(limpar_texto_chave)
+#     if "tipo_produto_chave" not in df_estoque_caf_disponivel.columns:
+#         df_estoque_caf_disponivel["tipo_produto_chave"] = _mapear_unicos(
+#             df_estoque_caf_disponivel["tipo_produto"], limpar_texto_chave
+#         )
+
+#     if (
+#         "codigo_produto" in df_base.columns
+#         and "codigo_produto" in df_estoque_caf_disponivel.columns
+#     ):
+#         df_base["codigo_produto_chave"] = df_base["codigo_produto"].apply(
+#             limpar_codigo_produto
+#         )
+#         mask_base = df_base["codigo_produto_chave"] == ""
+#         df_base.loc[mask_base, "codigo_produto_chave"] = df_base.loc[
+#             mask_base, "produto"
+#         ].apply(limpar_texto_chave)
+#         if "codigo_produto_chave" not in df_estoque_caf_disponivel.columns:
+#             df_estoque_caf_disponivel["codigo_produto_chave"] = _mapear_unicos(
+#                 df_estoque_caf_disponivel["codigo_produto"], limpar_codigo_produto
+#             )
+#             mask_caf = df_estoque_caf_disponivel["codigo_produto_chave"] == ""
+#             df_estoque_caf_disponivel.loc[
+#                 mask_caf, "codigo_produto_chave"
+#             ] = df_estoque_caf_disponivel.loc[mask_caf, "produto"].apply(
+#                 limpar_texto_chave
+#             )
+#         chaves_merge = ["tipo_produto_chave", "codigo_produto_chave"]
+#     else:
+#         df_base["produto_chave"] = df_base["produto"].apply(limpar_texto_chave)
+#         if "produto_chave" not in df_estoque_caf_disponivel.columns:
+#             df_estoque_caf_disponivel["produto_chave"] = _mapear_unicos(
+#                 df_estoque_caf_disponivel["produto"], limpar_texto_chave
+#             )
+#         chaves_merge = ["tipo_produto_chave", "produto_chave"]
+
+#     df_estoque_caf_disponivel = df_estoque_caf_disponivel.sort_values(
+#         chaves_merge + ["validade_dt"]
+#     )
+
+#     # Consumo médio registrado no estoque da CAF
+#     col_cm_caf = (
+#         "consumo_medio" if "consumo_medio" in df_estoque_caf_disponivel.columns else "cm"
+#     )
+#     if col_cm_caf in df_estoque_caf_disponivel.columns:
+#         df_estoque_caf_disponivel["consumo_medio_caf"] = numero_br_para_float(
+#             df_estoque_caf_disponivel[col_cm_caf]
+#         )
+#     else:
+#         df_estoque_caf_disponivel["consumo_medio_caf"] = 0.0
+
+#     # Só lotes com saldo entram no total e no "primeiro a vencer"
+#     # (lotes já zerados por categorias anteriores não podem ser indicados).
+#     lotes_com_saldo = df_estoque_caf_disponivel[
+#         df_estoque_caf_disponivel["saldo_lote_caf"] > 0
+#     ]
+#     resumo_saldo = lotes_com_saldo.groupby(chaves_merge, as_index=False).agg(
+#         estoque_caf_total=("saldo_lote_caf", "sum"),
+#         lote_primeiro_vencer=("lote", "first"),
+#         validade_primeiro_vencer=("validade_dt", "first"),
+#         produto_caf=("produto", "first"),
+#     )
+#     resumo_cadastro = df_estoque_caf_disponivel.groupby(
+#         chaves_merge, as_index=False
+#     ).agg(
+#         fator_embalagem=("fator_embalagem", "first"),
+#         consumo_medio_caf=("consumo_medio_caf", "max"),
+#     )
+
+#     df_base = df_base.merge(resumo_saldo, on=chaves_merge, how="left")
+#     df_base = df_base.merge(resumo_cadastro, on=chaves_merge, how="left")
+#     df_base["estoque_caf_total"] = df_base["estoque_caf_total"].fillna(0)
+#     df_base["lote_primeiro_vencer"] = df_base["lote_primeiro_vencer"].fillna(
+#         "SEM LOTE DISPONÍVEL"
+#     )
+#     df_base["fator_embalagem"] = (
+#         pd.to_numeric(df_base["fator_embalagem"], errors="coerce").fillna(1).clip(lower=1)
+#     )
+#     df_base["consumo_medio_caf"] = df_base["consumo_medio_caf"].fillna(0)
+
+#     df_base["qtd_autorizada_caf"] = df_base.apply(
+#         lambda r: ajustar_qtd_por_fator_embalagem(
+#             r["qtd_recomendada_envio"],
+#             r["fator_embalagem"],
+#             r["estoque_caf_total"],
+#         ),
+#         axis=1,
+#     ).astype(int)
+
+#     df_base["status_atendimento_caf"] = df_base.apply(classificar_atendimento_caf, axis=1)
+#     df_base["Pedido analisado por"] = usuario_analisador
+
+#### PROCESSAR CATEGORIA ##############
+
+
 def processar_categoria(
     df_pedido,
     df_estoque_caf_disponivel,
@@ -1183,7 +1357,6 @@ def processar_categoria(
         df_estoque_caf_disponivel["consumo_medio_caf"] = 0.0
 
     # Só lotes com saldo entram no total e no "primeiro a vencer"
-    # (lotes já zerados por categorias anteriores não podem ser indicados).
     lotes_com_saldo = df_estoque_caf_disponivel[
         df_estoque_caf_disponivel["saldo_lote_caf"] > 0
     ]
@@ -1222,6 +1395,16 @@ def processar_categoria(
 
     df_base["status_atendimento_caf"] = df_base.apply(classificar_atendimento_caf, axis=1)
     df_base["Pedido analisado por"] = usuario_analisador
+
+    # Lógica de cálculo dos lotes FEFO e atualização do saldo disponível
+    df_lotes_cat, df_estoque_caf_disponivel = processar_fefo(
+        df_base, df_estoque_caf_disponivel, chaves_merge
+    ) if "processar_fefo" in globals() else (pd.DataFrame(), df_estoque_caf_disponivel)
+
+    # -----------------------------------------------------------
+    # RETORNO PRINCIPAL DA FUNÇÃO
+    # -----------------------------------------------------------
+    return df_base, df_lotes_cat, df_estoque_caf_disponivel
 
     # ---------------- SEPARAÇÃO FEFO ----------------
     linhas_lotes_fefo = []
