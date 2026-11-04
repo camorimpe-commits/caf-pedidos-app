@@ -1505,14 +1505,22 @@ params_atuais = (
 # assinatura_atual = assinatura_entradas(
 #     file_estoque, files_pedidos, files_requisicao_pdf, params_atuais
 # )
-# Em vez de chamar a função assinatura_entradas(...):
-# Defina a assinatura_atual diretamente usando as variáveis de entrada já existentes:
-assinatura_atual = (
-    tuple(f.name for f in files_pdf) if files_pdf else (),
-    file_estoque.name if file_estoque else "",
-    x_programa,
-    x_qtd,
-)
+# ============================================================
+# TRATAMENTO SEGURO DE ENTRADAS E ASSINATURA DE SESSÃO
+# ============================================================
+# Garante que as variáveis de upload existam antes de serem consultadas
+_files_pdf = files_pdf if "files_pdf" in locals() and files_pdf else []
+_file_estoque = file_estoque if "file_estoque" in locals() and file_estoque else None
+_x_prog = x_programa if "x_programa" in locals() else X_PROGRAMA_PADRAO
+_x_qtd = x_qtd if "x_qtd" in locals() else X_QTD_PADRAO
+
+# Assinatura segura das entradas
+assinatura_atual = hash((
+    tuple(getattr(f, "name", "") for f in _files_pdf),
+    getattr(_file_estoque, "name", ""),
+    _x_prog,
+    _x_qtd,
+))
 
 if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
     tempo_inicio = time.perf_counter()
