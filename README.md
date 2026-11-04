@@ -1,50 +1,31 @@
 # FarmaHub | Gestão CAF
 
-Aplicação Streamlit para análise automatizada de pedidos, cálculo de recomendação de envio e separação FEFO por lote.
+Automação de análise de pedidos da CAF (Streamlit).
 
-## Arquivos
-
-- `app.py` — aplicação principal.
-- `requirements.txt` — dependências.
-- `secrets.toml.example` — modelo das credenciais.
-- `.gitignore` — impede o envio de `secrets.toml` ao GitHub.
-
-## Executar localmente
-
-```bash
-pip install -r requirements.txt
-streamlit run app.py
+## Estrutura do repositório
+```
+app.py
+requirements.txt
+.gitignore
+.streamlit/config.toml
+.streamlit/secrets.toml.example   <- modelo; o secrets.toml real NÃO vai para o GitHub
 ```
 
-Crie `.streamlit/secrets.toml` com:
+## Publicar (GitHub + Streamlit Community Cloud)
+1. Crie um repositório **privado** no GitHub e envie estes arquivos (mantenha a estrutura de pastas).
+2. Em share.streamlit.io: **New app** → escolha o repositório, branch `main`, arquivo `app.py`.
+3. Em **Advanced settings → Secrets**, cole o conteúdo de `.streamlit/secrets.toml.example`
+   já com as senhas reais e as credenciais do Google.
+4. Planilha de auditoria: crie uma aba chamada **acessos**, com cabeçalho
+   `data_hora | identificador | nome | registro | evento | detalhes`, e compartilhe a
+   planilha (Editor) com o `client_email` da conta de serviço.
+5. Deploy. Se algo falhar, veja **Manage app → Logs**.
 
-```toml
-usuario = "farmacia"
-senha = "SUA_SENHA"
-```
+## Eventos gravados na auditoria
+LOGIN_OK, LOGIN_FALHA, LOGIN_BLOQUEADO, LOGOUT, PROCESSAMENTO, ERRO_PROCESSAMENTO,
+ERRO_PDF_VAZIO, ERRO_PDF_SAIDA, DOWNLOAD_EXCEL, DOWNLOAD_PDF.
 
-## Publicar no Streamlit Cloud
-
-1. Suba `app.py`, `requirements.txt`, `README.md`, `.gitignore` e `secrets.toml.example` para o GitHub.
-2. Não envie `.streamlit/secrets.toml`.
-3. No Streamlit Cloud, selecione o repositório e o arquivo `app.py`.
-4. Em **Settings → Secrets**, cadastre `usuario` e `senha`.
-5. Publique/reinicie a aplicação.
-
-## Formato das planilhas
-
-A planilha de pedido precisa conter, após a padronização dos nomes das colunas:
-
-- `unidade`
-- `tipo_produto`
-- `produto`
-- `cm`
-- `estoque`
-
-- ## 📄 Licença e Direitos Autorais
-
-Este projeto está sob uma **Licença Proprietária**. Todos os direitos estão reservados a **Cristiano Amorim**. O acesso ao código e ao link da aplicação é restrito e não pode ser copiado ou reutilizado sem autorização expressa. Veja o arquivo [LICENSE](LICENSE) para mais detalhes.
-- opcionalmente `codigo_produto`
-- opcionalmente `demanda_nao_atendida`
-
-A planilha de estoque CAF precisa conter `tipo_produto`, `produto` e uma das colunas `quantidade` ou `quantidade_estoque_lote`. Para a separação FEFO, a coluna `validade` é necessária.
+## Teste rápido após o deploy
+1. Login com um usuário válido; confira se aparece uma linha LOGIN_OK na planilha.
+2. Processe um pedido que você já conhece (de preferência com PDF) e compare com o resultado antigo.
+3. Troque um arquivo sem clicar em Processar: o aviso de "resultado desatualizado" deve aparecer e os downloads ficam bloqueados.
