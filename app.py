@@ -1354,15 +1354,93 @@ def _reordenar_colunas(df, ordem_alvo):
 # ============================================================
 # GERADOR DE EXCEL MULTI-ABAS = ajustado em 04/11/2026 as 10:00 hs.
 # ============================================================
+# def _formatar_aba(writer, nome_aba, df):
+#     ws = writer.sheets[nome_aba]
+#     ws.freeze_panes(1, 0)
+#     for i, col in enumerate(df.columns):
+#         maior = 0
+#         if len(df):
+#             maior = int(df[col].astype(str).str.len().max() or 0)
+#         ws.set_column(i, i, min(50, max(len(str(col)), maior) + 2))
 def _formatar_aba(writer, nome_aba, df):
     ws = writer.sheets[nome_aba]
     ws.freeze_panes(1, 0)
-    for i, col in enumerate(df.columns):
-        maior = 0
-        if len(df):
-            maior = int(df[col].astype(str).str.len().max() or 0)
-        ws.set_column(i, i, min(50, max(len(str(col)), maior) + 2))
 
+    # Largura personalizada de cada coluna
+    larguras = {
+        "unidade": 10,
+        "tipo_produto": 16,
+        "codigo_produto": 13,
+        "produto": 34,
+        "estoque": 10,
+        "cm": 10,
+        "demanda_nao_atendida": 10,
+        "PROGRAMA DE SAÚDE": 20,
+        "estoque_alvo": 14,
+        "cobertura_dias": 14,
+        "qtd_recomendada_envio": 16,
+        "recomendacao_unidade": 30,
+        "tipo_produto_chave": 10,
+        "codigo_produto_chave": 13,
+        "lote_primeiro_vencer": 13,
+        "validade_primeiro_vencer": 13,
+        "produto_caf": 30,
+        "fator_embalagem": 15,
+        "estoque_caf_total": 18,
+        "consumo_medio_caf": 18,
+        "qtd_autorizada_caf": 18,
+        "status_atendimento_caf": 28,
+        "Pedido analisado por": 20,
+        "qtd_solicitada_pdf": 17,
+        "ordem_pdf": 11,
+
+        # Colunas da aba Separacao_FEFO
+        "unidade_solicitante": 20,
+        "lote": 18,
+        "dias_para_vencer": 15,
+        "saldo_lote_caf": 16,
+        "qtd_separar_lote": 17,
+        "categoria": 18,
+    }
+
+    # Formatos numéricos com separador de milhares
+    formato_inteiro = writer.book.add_format({
+        "num_format": "#,##0"
+    })
+
+    formato_decimal_2 = writer.book.add_format({
+        "num_format": "#,##0.00"
+    })
+
+    formato_decimal_4 = writer.book.add_format({
+        "num_format": "#,##0.####"
+    })
+
+    formatos_numericos = {
+        "estoque": formato_inteiro,
+        "cm": formato_decimal_4,
+        "demanda_nao_atendida": formato_inteiro,
+        "estoque_alvo": formato_decimal_4,
+        "cobertura_dias": formato_decimal_4,
+        "qtd_recomendada_envio": formato_inteiro,
+        "fator_embalagem": formato_inteiro,
+        "estoque_caf_total": formato_inteiro,
+        "consumo_medio_caf": formato_decimal_2,
+        "qtd_autorizada_caf": formato_inteiro,
+        "qtd_solicitada_pdf": formato_inteiro,
+        "ordem_pdf": formato_inteiro,
+
+        # Campos numéricos da aba FEFO
+        "dias_para_vencer": formato_inteiro,
+        "saldo_lote_caf": formato_inteiro,
+        "qtd_separar_lote": formato_inteiro,
+    }
+
+    for i, col in enumerate(df.columns):
+        largura = larguras.get(col, 18)
+        formato = formatos_numericos.get(col)
+
+        ws.set_column(i, i, largura, formato)
 
 def gerar_excel_completo(resultados_dict, df_fefo):
     output = io.BytesIO()
