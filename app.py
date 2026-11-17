@@ -14,6 +14,7 @@ Secrets esperados (Streamlit Cloud -> Settings -> Secrets):
   [clarity]                (opcional) ativo = true / id = "<projeto>"
 Veja .streamlit/secrets.toml.example
 """
+import hashlib
 import hmac
 import io
 import logging
@@ -194,6 +195,111 @@ def _dados_sessao():
 
 def registrar_evento_sessao(evento, detalhes=""):
     return registrar_evento(evento, detalhes=detalhes, **_dados_sessao())
+
+
+# ============================================================
+# CONSUMO DE PAPEL (páginas das requisições em PDF)
+# ============================================================
+ABA_PAPEL = "consumo_papel"
+CABECALHO_PAPEL = [
+    "data_hora", "identificador", "nome", "registro",
+    "unidade", "arquivo_pdf", "paginas", "hash_arquivo",
+]
+COL_HASH_PAPEL = CABECALHO_PAPEL.index("hash_arquivo") + 1  # coluna (1-based) usada na deduplicação
+
+
+@st.cache_resource(show_spinner=False)
+def _conectar_aba_papel():
+    """Abre a aba 'consumo_papel' (e a cria com cabeçalho se ainda não existir)."""
+    credenciais = Credentials.from_service_account_info(
+        dict(st.secrets["gcp_service_account"]), scopes=ESCOPOS_GOOGLE
+    )
+    cliente = gspread.authorize(credenciais)
+    try:
+        cliente.set_timeout(10)
+    except Exception:
+        pass
+    planilha = cliente.open_by_key(st.secrets["planilha_acessos"]["id"])
+    try:
+        return planilha.worksheet(ABA_PAPEL)
+    except gspread.WorksheetNotFound:
+        aba = planilha.add_worksheet(title=ABA_PAPEL, rows=2000, cols=len(CABECALHO_PAPEL))
+        aba.append_row(CABECALHO_PAPEL, value_input_option="RAW")
+        return aba
+
+
+def contar_paginas_pdfs(files_pdf):
+    """Conta as páginas de cada PDF enviado.
+
+    Retorna [{arquivo, paginas, hash}]. 'paginas' é None se o PDF não abriu.
+    O hash do conteúdo identifica a MESMA requisição: reprocessar o mesmo PDF
+    (ex.: depois de corrigir uma planilha) não conta papel duas vezes.
+    """
+    resultado = []
+    for f in files_pdf or []:
+        nome = getattr(f, "name", "pdf")
+        dados = f.getvalue()
+        try:
+            with pdfplumber.open(io.BytesIO(dados)) as pdf:
+                paginas = len(pdf.pages)
+        except Exception as e:
+            logger.warning("[contar_paginas_pdfs] não abriu %s: %s", nome, e)
+            paginas = None
+        resultado.append({
+            "arquivo": nome,
+            "paginas": paginas,
+            "hash": hashlib.sha1(dados).hexdigest()[:16],
+        })
+    return resultado
+
+
+def total_paginas(info_pdfs):
+    return sum(i["paginas"] or 0 for i in info_pdfs)
+
+
+def registrar_consumo_papel(info_pdfs, unidade=""):
+    """Grava 1 linha por PDF na aba 'consumo_papel' (uma única chamada ao Sheets).
+
+    Ignora PDFs já contabilizados (mesmo hash). NUNCA derruba o app.
+    """
+    if not GSPREAD_DISPONIVEL or not info_pdfs:
+        return False
+
+    vistos = st.session_state.setdefault("_pdfs_contabilizados", set())
+    pendentes = [i for i in info_pdfs if i["hash"] not in vistos]
+    if not pendentes:
+        return True
+
+    d = _dados_sessao()
+    agora = agora_brasil().strftime("%Y-%m-%d %H:%M:%S")
+    for _tentativa in range(2):
+        try:
+            aba = _conectar_aba_papel()
+            ja_gravados = set(aba.col_values(COL_HASH_PAPEL))  # evita duplicar entre sessões
+            novos = [i for i in pendentes if i["hash"] not in ja_gravados]
+            if novos:
+                aba.append_rows(
+                    [
+                        [
+                            agora, str(d["identificador"])[:30], str(d["nome"])[:100],
+                            str(d["registro"])[:50], str(unidade)[:100],
+                            str(i["arquivo"])[:100],
+                            i["paginas"] if i["paginas"] is not None else "",
+                            i["hash"],
+                        ]
+                        for i in novos
+                    ],
+                    value_input_option="RAW",
+                )
+            vistos.update(i["hash"] for i in pendentes)
+            return True
+        except Exception as e:
+            logger.warning("[registrar_consumo_papel] falha ao gravar: %s", e)
+            try:
+                _conectar_aba_papel.clear()
+            except Exception:
+                pass
+    return False
 
 
 # ============================================================
@@ -1569,6 +1675,8 @@ if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
 
                 # ---------- 1. PDF ----------
                 _t = time.perf_counter()
+                info_pdfs = contar_paginas_pdfs(files_requisicao_pdf)  # papel consumido
+                paginas_total = total_paginas(info_pdfs)
                 if files_requisicao_pdf:
                     df_pdf, df_pdf_problemas = extrair_pdfs_cacheado(
                         tuple((arq.name, arq.getvalue()) for arq in files_requisicao_pdf),
@@ -1590,9 +1698,10 @@ if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
                         st.dataframe(df_pdf_problemas, width="stretch")
                     with st.expander("🔍 Diagnóstico da leitura do PDF (envie isto ao suporte)"):
                         st.code(diagnostico_pdf(files_requisicao_pdf))
+                    registrar_consumo_papel(info_pdfs)
                     registrar_evento_sessao(
                         "ERRO_PDF_VAZIO",
-                        f"{len(files_requisicao_pdf)} PDF(s) sem itens legíveis",
+                        f"{len(files_requisicao_pdf)} PDF(s) ({paginas_total} pág.) sem itens legíveis",
                     )
                     st.stop()
 
@@ -1792,10 +1901,17 @@ if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
 
                 # ---------- 6. Auditoria ----------
                 _t = time.perf_counter()
+                unidade_log = (
+                    nome_unidade_exibicao(pd.concat(resultados_categorias.values(), ignore_index=True))
+                    if resultados_categorias
+                    else ""
+                )
+                registrar_consumo_papel(info_pdfs, unidade=unidade_log)
                 registrar_evento_sessao(
                     "PROCESSAMENTO",
                     f"{len(files_pedidos)} planilha(s) de pedido; "
-                    f"{len(files_requisicao_pdf or [])} PDF(s); {tempo_execucao:.1f}s",
+                    f"{len(files_requisicao_pdf or [])} PDF(s) ({paginas_total} pág.); "
+                    f"{tempo_execucao:.1f}s",
                 )
                 tempos["Gravação do log (Google Sheets)"] = time.perf_counter() - _t
                 st.session_state["tempos_etapas"] = tempos
