@@ -170,9 +170,9 @@ O sistema trabalha com dados de **estoque, consumo e requisições por unidade**
 
 ## Autor
 
-**[Seu Nome]**, [sua formação/cargo]
-[LinkedIn](https://www.linkedin.com/in/seu-perfil) · [GitHub](https://github.com/seu-usuario)
+**[Cristiano Amorim]**, [Ciência de Dados/Coordenador]
+[LinkedIn](https://www.linkedin.com/in/cristiano-sena) 
 
 ## Licença
 
-[Defina aqui: por exemplo, MIT, ou "Todos os direitos reservados" caso o código pertença à instituição.]
+["Todos os direitos reservados" caso o código pertença à instituição.]
