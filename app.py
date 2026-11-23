@@ -303,6 +303,213 @@ def registrar_consumo_papel(info_pdfs, unidade=""):
 
 
 # ============================================================
+# ECONOMIA (itens que deixaram de ser enviados) E TEMPO DE USO
+# ============================================================
+ABA_ECONOMIA = "economia"
+ABA_SESSOES = "sessoes"
+
+CABECALHO_ECONOMIA = (
+    "id_analise", "data_hora", "analisado_por", "unidade",
+    "codigo_produto", "produto",
+    "qtd_solicitada", "qtd_recomendada", "qtd_economizada",
+)
+CABECALHO_SESSOES = (
+    "session_id", "identificador", "nome", "registro",
+    "inicio", "ultima_interacao", "ultimo_sinal",
+    "duracao_tela_min", "tempo_ativo_min", "encerrada_por_logout",
+)
+
+INTERVALO_SINAL_SEG = 60      # "sinal de vida" da tela aberta (local, sem rede)
+INTERVALO_GRAVACAO_SEG = 120  # a cada quanto tempo o sinal é gravado no Google Sheets
+LIMITE_OCIOSO_SEG = 300       # intervalo entre cliques acima disso não conta como uso ativo
+
+
+@st.cache_resource(show_spinner=False)
+def _conectar_aba_generica(nome_aba, cabecalho):
+    """Abre a aba `nome_aba` (e a cria com o cabeçalho se ainda não existir)."""
+    credenciais = Credentials.from_service_account_info(
+        dict(st.secrets["gcp_service_account"]), scopes=ESCOPOS_GOOGLE
+    )
+    cliente = gspread.authorize(credenciais)
+    try:
+        cliente.set_timeout(10)
+    except Exception:
+        pass
+    planilha = cliente.open_by_key(st.secrets["planilha_acessos"]["id"])
+    try:
+        return planilha.worksheet(nome_aba)
+    except gspread.WorksheetNotFound:
+        aba = planilha.add_worksheet(title=nome_aba, rows=2000, cols=len(cabecalho))
+        aba.append_row(list(cabecalho), value_input_option="RAW")
+        return aba
+
+
+def _celula(v, casas=None):
+    """Converte para algo aceito pelo Sheets (NaN/None viram vazio)."""
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except Exception:
+        pass
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, (np.floating, float)):
+        return round(float(v), casas) if casas is not None else float(v)
+    return v
+
+
+# ---------------------------- ECONOMIA ----------------------------
+def calcular_economia(resultados_categorias):
+    """Itens em que o sistema recomendou MENOS do que a unidade pediu no PDF.
+
+    qtd_economizada = qtd_solicitada_pdf - qtd_recomendada_envio   (só se > 0)
+    Ex.: pedido de 1.000 e recomendação de 400 -> economia de 600.
+    A falta de estoque na CAF NÃO entra aqui (a recomendação é anterior a ela).
+    """
+    if not resultados_categorias:
+        return pd.DataFrame()
+    d = pd.concat(resultados_categorias.values(), ignore_index=True)
+    sol = pd.to_numeric(d.get("qtd_solicitada_pdf", 0), errors="coerce").fillna(0)
+    rec = pd.to_numeric(d.get("qtd_recomendada_envio", 0), errors="coerce").fillna(0)
+    d["qtd_solicitada"] = sol
+    d["qtd_recomendada"] = rec
+    d["qtd_economizada"] = (sol - rec).clip(lower=0)
+    return d[d["qtd_economizada"] > 0]
+
+
+def registrar_economia(resultados_categorias, unidade, assinatura):
+    """Grava 1 linha por item com economia na aba 'economia' (uma única chamada).
+
+    Mesmas entradas no mesmo dia não são contadas duas vezes. NUNCA derruba o app.
+    """
+    if not GSPREAD_DISPONIVEL or not resultados_categorias:
+        return False
+    try:
+        itens = calcular_economia(resultados_categorias)
+        if itens.empty:
+            return True
+        agora = agora_brasil()
+        id_analise = hashlib.sha1(
+            (repr(assinatura) + agora.strftime("%Y-%m-%d")).encode("utf-8")
+        ).hexdigest()[:12]
+        if st.session_state.get("_economia_gravada") == id_analise:
+            return True
+
+        aba = _conectar_aba_generica(ABA_ECONOMIA, CABECALHO_ECONOMIA)
+        if id_analise in set(aba.col_values(1)):  # já gravada (outra sessão)
+            st.session_state["_economia_gravada"] = id_analise
+            return True
+
+        d_data = agora.strftime("%Y-%m-%d %H:%M:%S")
+        quem = str(_dados_sessao()["nome"])[:100]
+        linhas = [
+            [
+                id_analise, d_data, quem, str(unidade)[:100],
+                str(r.get("codigo_produto", ""))[:30], str(r.get("produto", ""))[:120],
+                _celula(r["qtd_solicitada"]), _celula(r["qtd_recomendada"]),
+                _celula(r["qtd_economizada"]),
+            ]
+            for r in itens.to_dict("records")
+        ]
+        aba.append_rows(linhas, value_input_option="RAW")
+        st.session_state["_economia_gravada"] = id_analise
+        return True
+    except Exception as e:
+        logger.warning("[registrar_economia] falha ao gravar: %s", e)
+        try:
+            _conectar_aba_generica.clear()
+        except Exception:
+            pass
+        return False
+
+
+# ------------------------- TEMPO DE USO -------------------------
+def _fmt_dt(dt):
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _min(seg):
+    return round(max(0.0, seg) / 60.0, 1)
+
+
+def _gravar_sessao_uso(final=False):
+    """Cria (1ª vez) ou atualiza a linha da sessão na aba 'sessoes'. Nunca levanta erro."""
+    if not GSPREAD_DISPONIVEL or "_uso_id" not in st.session_state:
+        return False
+    ss = st.session_state
+    try:
+        d = _dados_sessao()
+        inicio, sinal, inter = ss["_uso_inicio"], ss["_uso_sinal"], ss["_uso_inter"]
+        linha = [
+            ss["_uso_id"], str(d["identificador"])[:30], str(d["nome"])[:100],
+            str(d["registro"])[:50], _fmt_dt(inicio), _fmt_dt(inter), _fmt_dt(sinal),
+            _min((sinal - inicio).total_seconds()), _min(ss.get("_uso_ativo_seg", 0.0)),
+            "SIM" if final else "NÃO",
+        ]
+        aba = _conectar_aba_generica(ABA_SESSOES, CABECALHO_SESSOES)
+        if "_uso_linha" not in ss:
+            resp = aba.append_row(linha, value_input_option="RAW")
+            m = re.search(r"!A(\d+)", str(resp.get("updates", {}).get("updatedRange", "")))
+            ss["_uso_linha"] = int(m.group(1)) if m else aba.find(ss["_uso_id"]).row
+        else:
+            n = ss["_uso_linha"]
+            aba.update(
+                range_name=f"A{n}:{chr(64 + len(linha))}{n}",
+                values=[linha],
+                value_input_option="RAW",
+            )
+        ss["_uso_gravado_em"] = agora_brasil()
+        return True
+    except Exception as e:
+        logger.warning("[sessao_uso] falha ao gravar: %s", e)
+        try:
+            _conectar_aba_generica.clear()
+        except Exception:
+            pass
+        return False
+
+
+def marcar_interacao_uso():
+    """Chamar a CADA execução completa do script (clique, upload, etc.)."""
+    import uuid
+
+    ss, agora = st.session_state, agora_brasil()
+    if "_uso_id" not in ss:
+        ss["_uso_id"] = uuid.uuid4().hex[:12]
+        ss["_uso_inicio"] = ss["_uso_inter"] = ss["_uso_sinal"] = agora
+        ss["_uso_ativo_seg"] = 0.0
+        _gravar_sessao_uso()  # cria a linha já no 1º acesso
+        return
+    intervalo = (agora - ss["_uso_inter"]).total_seconds()
+    ss["_uso_ativo_seg"] += min(intervalo, LIMITE_OCIOSO_SEG)
+    ss["_uso_inter"] = ss["_uso_sinal"] = agora
+
+
+def _sinal_de_vida():
+    """Roda sozinho a cada INTERVALO_SINAL_SEG enquanto a aba do navegador estiver aberta."""
+    ss = st.session_state
+    if "_uso_id" not in ss:
+        return
+    agora = agora_brasil()
+    ss["_uso_sinal"] = agora
+    if (agora - ss.get("_uso_gravado_em", ss["_uso_inicio"])).total_seconds() >= INTERVALO_GRAVACAO_SEG:
+        _gravar_sessao_uso()
+
+
+if hasattr(st, "fragment"):
+    _sinal_de_vida = st.fragment(run_every=INTERVALO_SINAL_SEG)(_sinal_de_vida)
+
+
+def encerrar_sessao_uso():
+    """Chamar no clique em 'Sair', ANTES de st.session_state.clear()."""
+    if "_uso_id" in st.session_state:
+        st.session_state["_uso_sinal"] = agora_brasil()
+        _gravar_sessao_uso(final=True)
+
+
+# ============================================================
 # AUTENTICAÇÃO INDIVIDUAL
 # ============================================================
 def obter_usuarios():
@@ -1622,9 +1829,12 @@ with st.sidebar:
             + ("✅ OK" if estado else ("❌ FALHA — veja os Secrets/planilha" if estado is False else "—"))
         )
     if st.button("Sair"):
+        encerrar_sessao_uso()
         registrar_evento_sessao("LOGOUT")
         st.session_state.clear()
         st.rerun()
+    marcar_interacao_uso()
+    _sinal_de_vida()
 
 col1, col2, col3 = st.columns(3)
 with col1:
@@ -1907,6 +2117,7 @@ if st.button("🚀 Processar Pedidos", width="stretch", type="primary"):
                     else ""
                 )
                 registrar_consumo_papel(info_pdfs, unidade=unidade_log)
+                registrar_economia(resultados_categorias, unidade_log, assinatura_atual)
                 registrar_evento_sessao(
                     "PROCESSAMENTO",
                     f"{len(files_pedidos)} planilha(s) de pedido; "
