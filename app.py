@@ -310,7 +310,7 @@ ABA_SESSOES = "sessoes"
 
 CABECALHO_ECONOMIA = (
     "id_analise", "data_hora", "analisado_por", "unidade",
-    "codigo_produto", "produto",
+    "codigo_produto", "produto", "tipo_produto",
     "qtd_solicitada", "qtd_recomendada", "qtd_economizada",
 )
 CABECALHO_SESSOES = (
@@ -322,6 +322,20 @@ CABECALHO_SESSOES = (
 INTERVALO_SINAL_SEG = 60      # "sinal de vida" da tela aberta (local, sem rede)
 INTERVALO_GRAVACAO_SEG = 120  # a cada quanto tempo o sinal é gravado no Google Sheets
 LIMITE_OCIOSO_SEG = 300       # intervalo entre cliques acima disso não conta como uso ativo
+
+
+def _garantir_cabecalho(aba, cabecalho):
+    """Se a aba já existia sem alguma coluna nova (só 1 faltando), insere a coluna na
+    posição certa para os dados novos não ficarem desalinhados. Nunca levanta erro."""
+    try:
+        atual = [str(c).strip() for c in aba.row_values(1)]
+        esperado = list(cabecalho)
+        faltando = [c for c in esperado if c not in atual]
+        if len(faltando) == 1 and len(atual) == len(esperado) - 1:
+            pos = esperado.index(faltando[0]) + 1  # 1-based
+            aba.insert_cols([[faltando[0]]], col=pos, value_input_option="RAW")
+    except Exception as e:
+        logger.warning("[garantir_cabecalho] %s: %s", getattr(aba, "title", "?"), e)
 
 
 @st.cache_resource(show_spinner=False)
@@ -337,7 +351,9 @@ def _conectar_aba_generica(nome_aba, cabecalho):
         pass
     planilha = cliente.open_by_key(st.secrets["planilha_acessos"]["id"])
     try:
-        return planilha.worksheet(nome_aba)
+        aba = planilha.worksheet(nome_aba)
+        _garantir_cabecalho(aba, cabecalho)
+        return aba
     except gspread.WorksheetNotFound:
         aba = planilha.add_worksheet(title=nome_aba, rows=2000, cols=len(cabecalho))
         aba.append_row(list(cabecalho), value_input_option="RAW")
@@ -361,6 +377,22 @@ def _celula(v, casas=None):
 
 
 # ---------------------------- ECONOMIA ----------------------------
+def classificar_tipo_produto(valor):
+    """Padroniza a coluna tipo_produto em MEDICAMENTO ou MMH.
+
+    Valor fora desses dois grupos é mantido (em maiúsculas, sem acento), para
+    aparecer na planilha em vez de ser classificado errado.
+    """
+    t = limpar_texto_chave(valor)
+    if not t:
+        return ""
+    if "MMH" in t or "MATERIAL" in t:
+        return "MMH"
+    if "MEDICAMENTO" in t:
+        return "MEDICAMENTO"
+    return t
+
+
 def calcular_economia(resultados_categorias):
     """Itens em que o sistema recomendou MENOS do que a unidade pediu no PDF.
 
@@ -408,6 +440,7 @@ def registrar_economia(resultados_categorias, unidade, assinatura):
             [
                 id_analise, d_data, quem, str(unidade)[:100],
                 str(r.get("codigo_produto", ""))[:30], str(r.get("produto", ""))[:120],
+                classificar_tipo_produto(r.get("tipo_produto", "")),
                 _celula(r["qtd_solicitada"]), _celula(r["qtd_recomendada"]),
                 _celula(r["qtd_economizada"]),
             ]
