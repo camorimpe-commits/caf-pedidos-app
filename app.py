@@ -542,6 +542,51 @@ def encerrar_sessao_uso():
         _gravar_sessao_uso(final=True)
 
 
+# ---------------- ENCERRAMENTO AUTOMÁTICO APÓS O DOWNLOAD DO EXCEL ----------------
+ENCERRAR_SESSAO_APOS_EXCEL = True   # False = desliga o recurso (volta ao comportamento anterior)
+SEGUNDOS_ATE_ENCERRAR = 120          # folga para o download terminar (e para baixar o PDF, se precisar)
+
+
+def _ao_baixar_excel(unidade):
+    """Callback do botão de download do Excel: registra o evento e agenda o encerramento."""
+    registrar_evento_sessao("DOWNLOAD_EXCEL", f"{unidade}")
+    if ENCERRAR_SESSAO_APOS_EXCEL:
+        st.session_state["_encerrar_em"] = agora_brasil() + timedelta(seconds=SEGUNDOS_ATE_ENCERRAR)
+
+
+def _encerramento_automatico():
+    """Mostra a contagem regressiva e, ao zerar, reexecuta o app para encerrar a sessão."""
+    alvo = st.session_state.get("_encerrar_em")
+    if not alvo:
+        return
+    restante = (alvo - agora_brasil()).total_seconds()
+    if restante <= 0:
+        st.rerun()
+    st.info(
+        f"✅ Download concluído. Esta sessão será encerrada em {int(restante) + 1} s. "
+        "Se precisar do PDF, baixe agora."
+    )
+
+
+if hasattr(st, "fragment"):
+    _encerramento_automatico = st.fragment(run_every=3)(_encerramento_automatico)
+
+
+def aplicar_encerramento_automatico():
+    """Se o prazo do encerramento chegou: fecha a sessão de uso, registra LOGOUT e volta ao login."""
+    alvo = st.session_state.get("_encerrar_em")
+    if not alvo or agora_brasil() < alvo:
+        return
+    encerrar_sessao_uso()
+    registrar_evento_sessao("LOGOUT", "Automático após download do Excel")
+    st.session_state.clear()
+    st.session_state["_aviso_login"] = (
+        "✅ Download concluído. Por segurança, a sessão foi encerrada. "
+        "Faça login novamente para uma nova análise."
+    )
+    st.rerun()
+
+
 # ============================================================
 # AUTENTICAÇÃO INDIVIDUAL
 # ============================================================
@@ -689,6 +734,9 @@ def check_password():
 
     _c1, col2, _c3 = st.columns([1, 1.5, 1])
     with col2:
+        aviso_login = st.session_state.pop("_aviso_login", None)
+        if aviso_login:
+            st.info(aviso_login)
         with st.form("form_login"):
             st.text_input("CRF / ADM", key="login_usuario")
             st.text_input("Senha", type="password", key="login_senha")
@@ -1866,6 +1914,7 @@ with st.sidebar:
         registrar_evento_sessao("LOGOUT")
         st.session_state.clear()
         st.rerun()
+    aplicar_encerramento_automatico()
     marcar_interacao_uso()
     _sinal_de_vida()
 
@@ -2290,9 +2339,11 @@ if "resultados_categorias" in st.session_state:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             width="stretch",
             disabled=desatualizado,
-            on_click=registrar_evento_sessao,
-            args=("DOWNLOAD_EXCEL", f"{unidade_nome}"),
+            on_click=_ao_baixar_excel,
+            args=(unidade_nome,),
         )
+        if st.session_state.get("_encerrar_em"):
+            _encerramento_automatico()
 
     with exp_col2:
         st.markdown("**2. Documento em PDF (para HORUS / CAF)**")
