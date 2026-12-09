@@ -81,14 +81,12 @@ X_PROGRAMA_PADRAO, X_QTD_PADRAO = 350, 490
 MAX_TENTATIVAS_LOGIN = 5
 JANELA_BLOQUEIO_S = 600  # 10 minutos
 
-# Usuários de contingência. O ideal é cadastrar [usuarios_info] nos Secrets
-# e REMOVER estes nomes do código (principalmente se o repositório for público).
-USUARIOS_PADRAO = {
-    "16805": {"nome": "Gabrielle Moura", "registro": "CRF: 16805"},
-    "4159": {"nome": "Cláudia Galvão", "registro": "CRF: 4159"},
-    "9559": {"nome": "Andreza Ferreira", "registro": "CRF: 9559"},
-    "180681": {"nome": "Cristiano Amorim", "registro": "ADM: 180681"},
-}
+
+# ============================================================
+# USUÁRIOS — DADOS EXCLUSIVAMENTE NOS SECRETS
+# ============================================================
+
+USUARIOS_PADRAO = {}
 
 # ============================================================
 # ESTILO E DESIGN DE FUNDO
