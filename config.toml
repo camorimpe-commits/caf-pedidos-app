@@ -1,7 +1,0 @@
-[server]
-maxUploadSize = 500
-enableXsrfProtection = true
-fileWatcherType = "none"
-
-[browser]
-gatherUsageStats = false
